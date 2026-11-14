@@ -293,11 +293,8 @@
     }
 
     // -------------------------------------------------------------
-    // High-visibility Toast Notification
+    // Silent Block Tracking (no floating toast overlay)
     // -------------------------------------------------------------
-    let toastTimer = null;
-    let toastContainer = null;
-
     function showBlockedNotification(message, url) {
         if (!enabled) return;
         blockedCount++;
@@ -311,73 +308,11 @@
             }));
         } catch {}
 
+        try {
+            updateAdGuardUIElements();
+        } catch {}
+
         console.info(`[AdGuard PopupBlocker] Shielded: ${message} (${url || 'in-page'}) · Total blocked: ${blockedCount}`);
-
-        if (typeof document === 'undefined' || !document.body) return;
-
-        if (!toastContainer) {
-            toastContainer = document.getElementById('adguardToast');
-            if (!toastContainer) {
-                toastContainer = document.createElement('div');
-                toastContainer.id = 'adguardToast';
-                toastContainer.setAttribute('role', 'status');
-                toastContainer.setAttribute('aria-live', 'polite');
-                toastContainer.style.cssText = [
-                    'position: fixed',
-                    'bottom: 24px',
-                    'right: 24px',
-                    'z-index: 9999999',
-                    'background: rgba(18, 22, 28, 0.94)',
-                    'backdrop-filter: blur(12px)',
-                    '-webkit-backdrop-filter: blur(12px)',
-                    'border: 1px solid rgba(74, 222, 128, 0.4)',
-                    'border-radius: 10px',
-                    'padding: 10px 16px',
-                    'color: #ffffff',
-                    'font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                    'font-size: 13px',
-                    'font-weight: 500',
-                    'display: flex',
-                    'align-items: center',
-                    'gap: 10px',
-                    'box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 15px rgba(74, 222, 128, 0.2)',
-                    'transition: opacity 0.25s ease, transform 0.25s ease',
-                    'opacity: 0',
-                    'transform: translateY(12px)',
-                    'pointer-events: none',
-                    'max-width: 380px',
-                    'line-height: 1.4'
-                ].join(';');
-
-                toastContainer.innerHTML = [
-                    '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">',
-                    '  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>',
-                    '  <path d="m9 12 2 2 4-4"></path>',
-                    '</svg>',
-                    '<div style="flex:1;">',
-                    '  <div style="font-weight:700; color:#4ade80; font-size:12px; letter-spacing:0.3px; text-transform:uppercase;">AdGuard Shield Active</div>',
-                    '  <div id="adguardToastMsg" style="color:#d1d5db; font-size:12px;">Pop-up or ad blocked</div>',
-                    '</div>'
-                ].join('');
-                document.body.appendChild(toastContainer);
-            }
-        }
-
-        const msgEl = document.getElementById('adguardToastMsg');
-        if (msgEl) {
-            msgEl.textContent = `${message || 'Pop-up or ad blocked'} (${blockedCount} total)`;
-        }
-
-        clearTimeout(toastTimer);
-        toastContainer.style.opacity = '1';
-        toastContainer.style.transform = 'translateY(0)';
-
-        toastTimer = setTimeout(() => {
-            if (toastContainer) {
-                toastContainer.style.opacity = '0';
-                toastContainer.style.transform = 'translateY(12px)';
-            }
-        }, 2800);
     }
 
     // -------------------------------------------------------------
@@ -483,7 +418,10 @@
             el.id === 'cinesrcPlayerIframe' ||
             el.id === 'scramjetPlayerIframe' ||
             el.id === 'siteTitle' ||
-            el.id === 'mobileNav') {
+            el.id === 'mobileNav' ||
+            el.id === 'bgOverlay' ||
+            el.id === 'seasonalDecorations' ||
+            el.id === 'heroTrailerWrap') {
             return true;
         }
         if (el.closest && (
@@ -502,6 +440,8 @@
             el.closest('header') ||
             el.closest('nav') ||
             el.closest('.sidebar') ||
+            el.closest('.modal') ||
+            el.closest('.toast') ||
             el.closest('.cinesrc-hud-bar') ||
             el.closest('.scramjet-hud-bar') ||
             el.closest('[data-settings-panel="linkmaker"]')
