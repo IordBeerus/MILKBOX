@@ -2495,10 +2495,10 @@ async function browseProvider(providerId) {
             const link = document.querySelector('.nav-link[data-section="providers"]');
             if (link) link.classList.add('active');
             currentSection='providers';
-            document.body.classList.remove('movies-active','tvshows-active','anime-active','mylist-active','trending-active','streaming-active','free-active','providers-active','theaters-active','popular-active','manga-active','home-active');
+            document.body.classList.remove('movies-active','tvshows-active','anime-active','mylist-active','trending-active','streaming-active','free-active','livetv-active','providers-active','theaters-active','popular-active','music-active','manga-active','home-active');
             document.body.classList.add('providers-active');
             const show=(id,v)=>{const el=document.getElementById(id); if(el) el.style.display=v?'':'none';};
-            show('moviesSection',false); show('tvShowsSection',false); show('streamingSection',true); show('myListSection',false); show('homeGenres',false); show('trendingSection',false); show('theatersSection',false); show('popularSection',false); show('mangaSection',false); show('providerSection',false); show('providersSection',true);
+            show('moviesSection',false); show('tvShowsSection',false); show('streamingSection',true); show('myListSection',false); show('homeGenres',false); show('trendingSection',false); show('theatersSection',false); show('popularSection',false); show('mangaSection',false); show('liveTvSection',false); show('providerSection',false); show('providersSection',true);
             const providersHint = document.getElementById('providersHint'); if (providersHint) providersHint.style.display = 'block';
             const hero=document.getElementById('heroSection'); if(hero) hero.style.display='none';
         } else {
@@ -2507,10 +2507,10 @@ async function browseProvider(providerId) {
         const link = document.querySelector('.nav-link[data-section="streaming"]');
         if (link) link.classList.add('active');
         currentSection='streaming';
-        document.body.classList.remove('movies-active','tvshows-active','anime-active','mylist-active','trending-active','streaming-active','theaters-active','popular-active','manga-active','home-active');
+        document.body.classList.remove('movies-active','tvshows-active','anime-active','mylist-active','trending-active','streaming-active','free-active','livetv-active','providers-active','theaters-active','popular-active','music-active','manga-active','home-active');
         document.body.classList.add('streaming-active');
         const show=(id,v)=>{const el=document.getElementById(id); if(el) el.style.display=v?'':'none';};
-        show('moviesSection',false); show('tvShowsSection',false); show('myListSection',false); show('homeGenres',false); show('trendingSection',false); show('streamingSection',true); show('theatersSection',false); show('popularSection',false); show('mangaSection',false); show('providerSection',true);
+        show('moviesSection',false); show('tvShowsSection',false); show('myListSection',false); show('homeGenres',false); show('trendingSection',false); show('streamingSection',true); show('theatersSection',false); show('popularSection',false); show('mangaSection',false); show('liveTvSection',false); show('providerSection',true);
         const hero=document.getElementById('heroSection'); if(hero) hero.style.display='';
         }
         
@@ -13781,12 +13781,12 @@ document.getElementById('logoWrap').addEventListener('click', (e) => {
             document.querySelectorAll('.nav-link').forEach(l => l.classList.remove('active'));
             document.querySelector('.nav-link[data-section="home"]')?.classList.add('active');
             currentSection = 'home';
-            document.body.classList.remove('movies-active', 'tvshows-active', 'anime-active', 'mylist-active', 'trending-active', 'streaming-active', 'theaters-active', 'popular-active', 'manga-active', 'home-active');
+            document.body.classList.remove('movies-active', 'tvshows-active', 'anime-active', 'mylist-active', 'trending-active', 'streaming-active', 'free-active', 'livetv-active', 'providers-active', 'theaters-active', 'popular-active', 'music-active', 'manga-active', 'home-active');
             document.body.classList.add('home-active');
             document.querySelector('#moviesSection .section-title').textContent = 'Movies';
             document.querySelector('#tvShowsSection .section-title').textContent = 'TV Shows';
             ['myListSection', 'heroSection', 'providerSection'].forEach(id => { const el=document.getElementById(id); if(el) el.style.display=''; });
-            ['trendingSection', 'streamingSection', 'freeSection', 'theatersSection', 'mangaSection', 'popularSection'].forEach(id => { const el = document.getElementById(id); if(el) el.style.display = 'none'; });
+            ['trendingSection', 'streamingSection', 'freeSection', 'liveTvSection', 'theatersSection', 'mangaSection', 'popularSection'].forEach(id => { const el = document.getElementById(id); if(el) el.style.display = 'none'; });
             applyHomeFilter();
             updateHero();
         });

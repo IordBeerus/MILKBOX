@@ -2562,6 +2562,11 @@ body.music-active #mangaSection {
     display: none !important;
 }
 
+/* Keep Live TV strictly hidden on all tabs except Live TV tab */
+body:not(.livetv-active) #liveTvSection {
+    display: none !important;
+}
+
 body.trending-active #tvShowsSection,
 body.trending-active #moviesSection,
 body.streaming-active #moviesSection,
@@ -13474,6 +13479,10 @@ body[data-theme="sakura"] .seasonal-decorations img {
         flex-direction: column;
         gap: 10px;
     }
+}
+
+body:not(.livetv-active) #liveTvSection {
+    display: none !important;
 }
 
 #liveTvSection {

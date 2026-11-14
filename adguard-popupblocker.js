@@ -240,13 +240,12 @@
         /* Whitelist protection for legitimate MILKBOX playback & navigation containers */
         #playerFrame, #playerContainer, #mbPlayer, #mbNativeVideo,
         #mbStreamIframe, #cinesrcPlayerIframe, #scramjetPlayerIframe,
-        #liveTvPlayerModal, #liveTvPlayerModal .live-tv-player-dialog,
-        #liveTvPlayerStage, #liveTvVideoPlayer, #liveTvPlayerLoading,
-        #liveTvSection, #liveTvGrid, .live-tv-card, .live-tv-tap-overlay,
-        .live-tv-tap-btn, .live-tv-unmute-pill,
+        #liveTvPlayerModal .live-tv-player-dialog,
+        #liveTvPlayerStage, #liveTvVideoPlayer,
+        .live-tv-card, .live-tv-tap-btn,
         [data-settings-panel="linkmaker"],
         .milkbox-player, .mb-player, #siteTitle, #mobileNav,
-        #adguardToast, .adguard-server-badge, .adguard-sandbox-badge,
+        .adguard-server-badge, .adguard-sandbox-badge,
         .server-selector, #playerSelector, .cinesrc-hud-bar, .scramjet-hud-bar {
             display: revert !important;
             visibility: visible !important;
