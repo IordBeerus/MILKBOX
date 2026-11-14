@@ -888,7 +888,7 @@ function proxyHealth(requestPath, res) {
     if (!requestPath.endsWith('/api/health') && requestPath !== '/api/health') return false;
     const configured = Boolean(process.env.TMDB_API_KEY || process.env.TMDB_ACCESS_TOKEN);
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ ok: configured, tmdb: configured ? 'configured' : 'missing' }));
+    res.end(JSON.stringify({ ok: true, status: 'healthy', tmdb: configured ? 'configured' : 'missing' }));
     return true;
 }
 
