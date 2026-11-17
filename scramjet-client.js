@@ -1,8 +1,6 @@
 const WISP_URLS = [
-    'wss://wisp.classroom.lat/',
-    'wss://wisp.works/',
-    'wss://wisp.moe/',
-    'wss://wisp-gateway.works/'
+    'wss://wisp.chedar.dev/',
+    'wss://wisp.chedar.dev/relay'
 ];
 
 const WISP_URL = WISP_URLS[0]; // Default primary endpoint

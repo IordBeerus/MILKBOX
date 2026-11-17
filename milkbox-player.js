@@ -641,6 +641,7 @@ function _milkboxCreateNativePlayer(container, sourceUrl, titleText, subtitleTex
                                 <div style="font-size:10px; font-weight:700; color:#ffb6d8; margin:6px 0 3px;">Milkbox Streaming Servers:</div>
                                 <div class="milkbox-settings-pills-row milkbox-scramjet-source-pills" style="grid-template-columns: repeat(2, 1fr); gap: 4px;">
                                     <button class="milkbox-settings-pill-btn is-active" data-scramjet-src="x8rrmovies" type="button" title="Milkbox Player (HLS Proxied)">🍿 Milkbox HLS</button>
+                                    <button class="milkbox-settings-pill-btn" data-scramjet-src="embedwave" type="button" title="EmbedWave (embedwave.cc)">🌊 EmbedWave</button>
                                     <button class="milkbox-settings-pill-btn" data-scramjet-src="vidlink" type="button" title="VidLink (vidlink.pro)">💎 VidLink</button>
                                     <button class="milkbox-settings-pill-btn" data-scramjet-src="cinesrc" type="button" title="CineSRC (cinesrc.st)">🎬 CineSRC</button>
                                     <button class="milkbox-settings-pill-btn" data-scramjet-src="vidsrc" type="button" title="VidSrc (vidsrc.pm)">📺 VidSrc</button>
@@ -1463,6 +1464,7 @@ function _milkboxCreateNativePlayer(container, sourceUrl, titleText, subtitleTex
             });
             const SERVER_NAMES = {
                 x8rrmovies: 'Milkbox Player (HLS)',
+                embedwave: 'EmbedWave',
                 vidlink: 'VidLink',
                 cinesrc: 'CineSRC',
                 vidsrc: 'VidSrc',

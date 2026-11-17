@@ -254,7 +254,7 @@ function hardenCloudIframe(iframe){
     } catch {}
     try {
         const src = iframe.src || iframe.getAttribute('src') || '';
-        const isCloud = /vidmario|phantom|cinesrc|vidsrc|vidcore|videasy|vidy|pstream|multiembed|moviesapi|autoembed|yapgrid|embedflix|vidlink|vidspark|vidrock|vidflix|vidlux|vidsrcme|vidsrc\.in|vidsrc\.io|vsembed|2embed|embed\.su|vidfast|wfs\.lol|vidstuck|vidnest|vixsrc|vidzee|vidhawk|anixo|megavid|kisskh|smashystream|superembed|nontongo|miruro|megaplay|anikoto/i.test(src);
+        const isCloud = /vidmario|phantom|cinesrc|embedwave|vidsrc|vidcore|videasy|vidy|pstream|multiembed|moviesapi|autoembed|yapgrid|embedflix|vidlink|vidspark|vidrock|vidflix|vidlux|vidsrcme|vidsrc\.in|vidsrc\.io|vsembed|2embed|embed\.su|vidfast|wfs\.lol|vidstuck|vidnest|vixsrc|vidzee|vidhawk|anixo|megavid|kisskh|smashystream|superembed|nontongo|miruro|megaplay|anikoto/i.test(src);
         if (isCloud && (!window.AdGuardPopupBlocker || window.AdGuardPopupBlocker.isEnabled())) {
             setTimeout(showPopupShield, 220);
         }
@@ -4807,7 +4807,7 @@ function toggleMyList(item, type) {
 
 // Play
 function makePlaybackIframe(url, extraAttrs = '') {
-    const isCloud = /vidmario|phantom|cinesrc|vidsrc|vidcore|videasy|vidy|pstream|multiembed|moviesapi|autoembed|yapgrid|embedflix|vidlink|vidspark|vidrock|vidflix|vidlux|vidsrcme|vidsrc\.in|vidsrc\.io|vsembed|2embed|embed\.su|vidfast|wfs\.lol|vidstuck|vidnest|vixsrc|vidzee|vidhawk|anixo|megavid|kisskh|smashystream|superembed|nontongo|miruro|megaplay|anikoto/i.test(url);
+    const isCloud = /vidmario|phantom|cinesrc|embedwave|vidsrc|vidcore|videasy|vidy|pstream|multiembed|moviesapi|autoembed|yapgrid|embedflix|vidlink|vidspark|vidrock|vidflix|vidlux|vidsrcme|vidsrc\.in|vidsrc\.io|vsembed|2embed|embed\.su|vidfast|wfs\.lol|vidstuck|vidnest|vixsrc|vidzee|vidhawk|anixo|megavid|kisskh|smashystream|superembed|nontongo|miruro|megaplay|anikoto/i.test(url);
     const isAdGuardOn = window.AdGuardPopupBlocker ? window.AdGuardPopupBlocker.isEnabled() : true;
     const tokens = (window.AdGuardPopupBlocker && typeof window.AdGuardPopupBlocker.getOptimalSandboxTokens === 'function')
         ? window.AdGuardPopupBlocker.getOptimalSandboxTokens()
@@ -4819,7 +4819,7 @@ function makePlaybackIframe(url, extraAttrs = '') {
 }
 
 
-const SCRAMJET_WISP_URL = 'wss://wisp.classroom.lat/';
+const SCRAMJET_WISP_URL = 'wss://wisp.chedar.dev/';
 window._scramjetWispGateway = SCRAMJET_WISP_URL;
 window._scramjetActiveSource = (typeof localStorage !== 'undefined' && localStorage.getItem('milkbox_scramjet_source')) || 'x8rrmovies';
 if (window._scramjetActiveSource === 'vidstuck' || window._scramjetActiveSource === 'vixsrc' || window._scramjetActiveSource === 'vidfastvc') {
@@ -4846,6 +4846,7 @@ window.addEventListener('message', function(ev) {
 
 const MILKBOX_SCRAMJET_SERVERS = [
     { id: 'x8rrmovies', name: 'Milkbox HLS', icon: '🍿' },
+    { id: 'embedwave', name: 'EmbedWave', icon: '🌊' },
     { id: 'vidlink', name: 'VidLink', icon: '💎' },
     { id: 'cinesrc', name: 'CineSRC', icon: '🎬' },
     { id: 'vidsrc', name: 'VidSrc', icon: '📺' },
@@ -4875,6 +4876,11 @@ function getScramjetSourceUrl(sourceKey, mode = window._scramjetProxyMode) {
             directUrl = type === 'tv'
                 ? `https://vidlink.pro/tv/${encodeURIComponent(tmdbId)}/${encodeURIComponent(se)}/${encodeURIComponent(ep)}?primaryColor=${accent}&autoplay=true`
                 : `https://vidlink.pro/movie/${encodeURIComponent(tmdbId)}?primaryColor=${accent}&autoplay=true`;
+            break;
+        case 'embedwave':
+            directUrl = type === 'tv'
+                ? `https://embedwave.cc/embed/tv/${encodeURIComponent(tmdbId)}/${encodeURIComponent(se)}/${encodeURIComponent(ep)}?autoplay=1`
+                : `https://embedwave.cc/embed/movie/${encodeURIComponent(tmdbId)}?autoplay=1`;
             break;
         case 'cinesrc':
             directUrl = type === 'tv'
@@ -5047,6 +5053,15 @@ function vidsrcIframe(tmdbId, type, season, episode) {
         url = `https://vidsrc.pm/embed/movie/${encodeURIComponent(tmdbId)}`;
     }
     return makePlaybackIframe(url);
+}
+
+function embedwaveIframe(tmdbId, type, season, episode) {
+    const se = season || 1;
+    const ep = episode || 1;
+    const url = type === 'tv'
+        ? `https://embedwave.cc/embed/tv/${encodeURIComponent(tmdbId)}/${encodeURIComponent(se)}/${encodeURIComponent(ep)}?autoplay=1`
+        : `https://embedwave.cc/embed/movie/${encodeURIComponent(tmdbId)}?autoplay=1`;
+    return makePlaybackIframe(url, 'referrerpolicy="no-referrer"');
 }
 
 function cinesrcIframe(tmdbId, type, season, episode) {
@@ -5964,7 +5979,7 @@ function effectiveServerFor(item, type) {
 }
 
 
-const SERVER_ORDER = ['scramjet', 'x8rrmovies', 'vidstuck', 'vidlink', 'vidnest', 'vixsrc', 'vidfastvc', 'vidzee', 'pstream', 'tmdb', 'phantom', 'cinesrc', 'vidsrcsbs', 'vidsrc', 'vidcore', 'videasy', 'vidy', 'superembed', 'twoembed', 'autoembed', 'smashystream', 'vidfast', 'embedsu', 'nontongo', 'vidspark','vidrock','vidflix','vidlux','vidsrcme','vidsrcin','vidsrcio','vsembed','twoembedcc','embedsu2','wfslol','vidsrctop','vidhawk','anixo','megaplay','autoembedanime','animekai', 'kisskh'];
+const SERVER_ORDER = ['scramjet', 'x8rrmovies', 'vidstuck', 'embedwave', 'vidlink', 'vidnest', 'vixsrc', 'vidfastvc', 'vidzee', 'pstream', 'tmdb', 'phantom', 'cinesrc', 'vidsrcsbs', 'vidsrc', 'vidcore', 'videasy', 'vidy', 'superembed', 'twoembed', 'autoembed', 'smashystream', 'vidfast', 'embedsu', 'nontongo', 'vidspark','vidrock','vidflix','vidlux','vidsrcme','vidsrcin','vidsrcio','vsembed','twoembedcc','embedsu2','wfslol','vidsrctop','vidhawk','anixo','megaplay','autoembedanime','animekai', 'kisskh'];
 let fallbackStart = null;
 let fallbackTimer = null;
 let fallbackLoaded = false;
@@ -6114,6 +6129,7 @@ const SERVER_IFRAME = {
     pstream: pstreamIframe,
     tmdb: milkboxIframe,
     phantom: phantomIframe,
+    embedwave: embedwaveIframe,
     cinesrc: cinesrcIframe,
     vidsrcsbs: vidsrcSbsIframe,
     vidsrc: vidsrcIframe,
@@ -9630,6 +9646,7 @@ async function testStreamingServerLatencies() {
         { name: 'P-Stream (embed.pstream.cfd)', url: 'https://embed.pstream.cfd/favicon.ico' },
         { name: 'Vidy (vidy.st)', url: 'https://www.vidy.st/favicon.ico' },
         { name: 'VidSrc HD', url: 'https://vidsrc.me/favicon.ico' },
+        { name: 'EmbedWave (embedwave.cc)', url: 'https://embedwave.cc/icon.svg' },
         { name: 'VidLink Ultra', url: 'https://vidlink.pro/favicon.ico' },
         { name: 'AutoEmbed VIP', url: 'https://player.autoembed.cc/favicon.ico' },
         { name: 'SuperEmbed', url: 'https://multiembed.mov/favicon.ico' },

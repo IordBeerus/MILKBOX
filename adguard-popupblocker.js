@@ -123,7 +123,7 @@
                 host === 'fonts.googleapis.com' ||
                 host === 'fonts.gstatic.com' ||
                 host === 'api.wyzie.io' ||
-                host === 'wisp.classroom.lat') {
+                host === 'wisp.chedar.dev') {
                 return true;
             }
         } catch {}

@@ -167,7 +167,7 @@ function generateStreamProviders(type, id, season, episode, imdbId) {
                 name: 'Scramjet (Proxy: VidSrc → CineSRC → VidLink)',
                 quality: '1080p Ultra (Proxy)',
                 icon: '⚡',
-                wisp: 'wss://wisp.classroom.lat/',
+                wisp: 'wss://wisp.chedar.dev/',
                 url: `/api/scramjet/embed?url=${encodeURIComponent(`https://vidsrc.pm/embed/tv/${id}/${se}/${ep}`)}`,
                 directUrl: `https://vidsrc.pm/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(se)}/${encodeURIComponent(ep)}`,
                 fallbackUrl: `https://cinesrc.st/embed/tv/${encodeURIComponent(id)}?s=${encodeURIComponent(se)}&e=${encodeURIComponent(ep)}`
@@ -302,7 +302,7 @@ function generateStreamProviders(type, id, season, episode, imdbId) {
             name: 'Scramjet (Proxy: VidSrc → CineSRC → VidLink)',
             quality: '1080p Ultra (Proxy)',
             icon: '⚡',
-            wisp: 'wss://wisp.classroom.lat/',
+            wisp: 'wss://wisp.chedar.dev/',
             url: `/api/scramjet/embed?url=${encodeURIComponent(`https://vidsrc.pm/embed/movie/${id}`)}`,
             directUrl: `https://vidsrc.pm/embed/movie/${encodeURIComponent(id)}`,
             fallbackUrl: `https://cinesrc.st/embed/movie/${encodeURIComponent(id)}`

@@ -1549,7 +1549,7 @@ async function isExternalWispReachable() {
     try {
         const dns = require('dns').promises;
         await Promise.race([
-            dns.lookup('wisp.classroom.lat'),
+            dns.lookup('wisp.chedar.dev'),
             new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 1200))
         ]);
         _wispProbeCache = { checkedAt: Date.now(), reachable: true };
@@ -1581,10 +1581,11 @@ async function handleScramjetProxy(req, res, requestPath, query) {
             proxy: 'Scramjet Reverse Proxy & Wisp Gateway',
             version: '2.5.0',
             status: 'operational',
-            wisp: 'wss://wisp.classroom.lat/',
+            wisp: 'wss://wisp.chedar.dev/',
+            wispFallback: 'wss://wisp.chedar.dev/relay',
             wispReachable,
             directProxyReady: true,
-            sources: ['vidsrc', 'cinesrc', 'vidlink']
+            sources: ['vidsrc', 'embedwave', 'cinesrc', 'vidlink']
         }));
         return true;
     }
@@ -1643,6 +1644,9 @@ async function handleScramjetProxy(req, res, requestPath, query) {
                 vidlink: mediaType === 'tv'
                     ? `https://vidlink.pro/tv/${encodeURIComponent(idForMirrors)}/${season}/${episode}?primaryColor=ff2e63&autoplay=true`
                     : `https://vidlink.pro/movie/${encodeURIComponent(idForMirrors)}?primaryColor=ff2e63&autoplay=true`,
+                embedwave: mediaType === 'tv'
+                    ? `https://embedwave.cc/embed/tv/${encodeURIComponent(idForMirrors)}/${season}/${episode}?autoplay=1`
+                    : `https://embedwave.cc/embed/movie/${encodeURIComponent(idForMirrors)}?autoplay=1`,
                 cinesrc: mediaType === 'tv'
                     ? `https://cinesrc.st/embed/tv/${encodeURIComponent(idForMirrors)}?s=${season}&e=${episode}`
                     : `https://cinesrc.st/embed/movie/${encodeURIComponent(idForMirrors)}`,
@@ -1803,6 +1807,7 @@ async function handleScramjetProxy(req, res, requestPath, query) {
         <div class="scramjet-quick-bar" id="scramjetQuickBar">
             <span style="font-size:10px;font-weight:800;color:#ff5e82;text-transform:uppercase;margin-right:2px;">⚡ Scramjet:</span>
             <button class="scramjet-quick-btn" type="button" onclick="loadMirror('x8rrmovies')">🍿 Milkbox HLS</button>
+            <button class="scramjet-quick-btn" type="button" onclick="loadMirror('embedwave')">🌊 EmbedWave</button>
             <button class="scramjet-quick-btn" type="button" onclick="loadMirror('vidlink')">💎 VidLink</button>
             <button class="scramjet-quick-btn" type="button" onclick="loadMirror('cinesrc')">🎬 CineSRC</button>
             <button class="scramjet-quick-btn" type="button" onclick="loadMirror('vidsrc')">📺 VidSrc</button>

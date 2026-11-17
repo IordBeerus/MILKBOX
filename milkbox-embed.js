@@ -129,6 +129,7 @@
         { id: 'x8rrmovies', name: 'Milkbox Player (Ad-Free HLS)', icon: '🍿' },
         { id: 'scramjet', name: 'Scramjet (Shielded Proxy)', icon: '⚡' },
         { id: 'vidstuck', name: 'VidStuck (vidstuck.cc)', icon: '⚡' },
+        { id: 'embedwave', name: 'EmbedWave (embedwave.cc)', icon: '🌊' },
         { id: 'vidlink', name: 'VidLink Ultra', icon: '💎' },
         { id: 'vidnest', name: 'VidNest (vidnest.fun)', icon: '🪺' },
         { id: 'vixsrc', name: 'VixSrc (vixsrc.to)', icon: '🦊' },
@@ -242,7 +243,11 @@
                 }
 
                 let directUrl;
-                if (mirror === 'cinesrc') {
+                if (mirror === 'embedwave') {
+                    directUrl = type === 'tv'
+                        ? `https://embedwave.cc/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(season || 1)}/${encodeURIComponent(episode || 1)}?autoplay=1`
+                        : `https://embedwave.cc/embed/movie/${encodeURIComponent(id)}?autoplay=1`;
+                } else if (mirror === 'cinesrc') {
                     directUrl = type === 'tv'
                         ? `https://cinesrc.st/embed/tv/${encodeURIComponent(id)}?s=${encodeURIComponent(season || 1)}&e=${encodeURIComponent(episode || 1)}`
                         : `https://cinesrc.st/embed/movie/${encodeURIComponent(id)}`;
@@ -328,6 +333,13 @@
                     return `https://player.vidzee.wtf/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(season || 1)}/${encodeURIComponent(episode || 1)}`;
                 }
                 return `https://player.vidzee.wtf/embed/movie/${encodeURIComponent(id)}`;
+            }
+
+            case 'embedwave': {
+                if (type === 'tv') {
+                    return `https://embedwave.cc/embed/tv/${encodeURIComponent(id)}/${encodeURIComponent(season || 1)}/${encodeURIComponent(episode || 1)}?autoplay=1`;
+                }
+                return `https://embedwave.cc/embed/movie/${encodeURIComponent(id)}?autoplay=1`;
             }
 
             case 'cinesrc': {
