@@ -5232,6 +5232,8 @@ async function playX8rrMoviesStream(item, type, season = 1, episode = 1) {
 
     // Synchronize playContext and page episode selector for TV shows
     playContext = { item, type: isTV ? 'tv' : 'movie', season, episode };
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(item) };
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     const epSelector = document.getElementById('episodeSelector');
     if (epSelector) {
         epSelector.style.display = isTV ? 'block' : 'none';
@@ -6438,6 +6440,8 @@ function playItem(item, type) {
     stopCustomVideoPlayer(frame);
     frame.innerHTML = '';
     playContext = { item, type };
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(item) };
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     let initialOffset = 0;
     if (isAnime(item)) {
         const saved = getAnimeLastProgress(item);
@@ -6819,6 +6823,8 @@ function playTmdbEpisode(tvItem, season, episode, server) {
         subtitle.textContent = `Season ${seNum} • Episode ${epNum}${timeStr}`;
         playContext = { item: tvItem, type: 'tv', season: seNum, episode: epNum, resumeTime: initialOffset };
     }
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(tvItem) };
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     startPlaybackTimeTracking(tvItem, initialOffset);
     try { recordWatchProgress(tvItem, { season: seNum, episode: epNum, type: isMovie ? 'movie' : 'tv', currentTime: initialOffset }); } catch {}
     try { if (isAnime(tvItem)) { recordAnimeContinueWatching(tvItem, { season: seNum, episode: epNum, type: isMovie ? 'movie' : 'tv', currentTime: initialOffset }); } } catch {}
@@ -6917,6 +6923,8 @@ async function playEpisode(tvItem, episode, index) {
     subtitle.textContent = `Season ${seNum} • Episode ${epNum} - ${episode.name}${timeStr}`;
    
     playContext = { item: tvItem, type: 'tv', season: seNum, episode: epNum, resumeTime: initialOffset };
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(tvItem) };
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     startPlaybackTimeTracking(tvItem, initialOffset);
     try { recordWatchProgress(tvItem, { season: seNum, episode: epNum, type: 'tv', currentTime: initialOffset }); } catch {}
     try { if (isAnime(tvItem)) { recordAnimeContinueWatching(tvItem, { season: seNum, episode: epNum, episodeName: episode?.name, type: 'tv', currentTime: initialOffset }); } } catch {}
@@ -6984,6 +6992,8 @@ function showInfo(item, type) {
     const sourceItem = resolveSourceItem(item, type);
     currentInfoItem = sourceItem;
     currentInfoType = type;
+    window.__milkboxCurrentInfo = { item: sourceItem, rawItem: item, type, isAnime: isAnime(sourceItem) || isAnime(item) };
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     const modal = document.getElementById('infoModal');
     const backdrop = document.getElementById('infoBackdrop');
     const inList = myList.some(m => m.id === item.id);
@@ -12698,6 +12708,8 @@ function renderAnimeTheaterLeft(item){
   const ratingScore = document.getElementById('animeLeftRatingScore');
   const ratingStars = document.getElementById('animeLeftRatingStars');
   if (poster) { poster.src = item.poster || item.backdrop || ''; poster.alt = item.title || ''; }
+  window.__milkboxCurrentAnime = item;
+  try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
   const glow = document.querySelector('.anime-left-poster-glow');
   if (glow) { const img = item.poster || item.backdrop || ''; glow.style.backgroundImage = img ? 'url(' + img + ')' : ''; }
   if (title) title.textContent = item.title || 'Untitled';

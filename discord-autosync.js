@@ -63,12 +63,78 @@
         }
     }
 
-    function safeHttpsImage(url) {
-        if (!url || typeof url !== 'string') return '';
-        const trimmed = url.trim();
-        if (!/^https:\/\//i.test(trimmed)) return '';
-        if (/localhost|127\.0\.0\.1/i.test(trimmed)) return '';
-        return trimmed.slice(0, 256);
+    /**
+     * Converts any MILKBOX poster/cover URL into a Discord-compatible public HTTPS image URL.
+     * Discord Rich Presence can only fetch public https:// URLs (never relative /api/... or localhost).
+     */
+    function normalizeDiscordImageUrl(raw) {
+        if (!raw || typeof raw !== 'string') return '';
+        let str = raw.trim();
+        if (!str) return '';
+
+        // Strip CSS url("...") wrapper if pulled from backgroundImage
+        const cssMatch = str.match(/^url\((['"]?)(.*?)\1\)$/i);
+        if (cssMatch) str = cssMatch[2].trim();
+
+        // Recover original TMDB path from /api/image-fallback?path=/xyz.jpg
+        if (str.includes('/api/image-fallback')) {
+            try {
+                const u = new URL(str, window.location.origin);
+                const tmdbPath = u.searchParams.get('path') || '';
+                if (tmdbPath && tmdbPath.startsWith('/')) {
+                    return `https://image.tmdb.org/t/p/w500${tmdbPath}`;
+                }
+            } catch {}
+            return '';
+        }
+
+        // Handle bare TMDB relative path like /abc123.jpg
+        if (/^\/[A-Za-z0-9_-]+\.(jpg|jpeg|png|webp)$/i.test(str)) {
+            return `https://image.tmdb.org/t/p/w500${str}`;
+        }
+
+        // Upgrade http:// to https:// for known CDNs
+        if (/^http:\/\//i.test(str)) {
+            str = 'https://' + str.slice(7);
+        }
+
+        if (!/^https:\/\//i.test(str)) return '';
+        try {
+            const parsed = new URL(str);
+            const h = parsed.hostname.toLowerCase();
+            if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return '';
+            // Prefer fast w500 sizing for TMDB posters so Discord loads them reliably
+            if (h === 'image.tmdb.org' && /\/t\/p\/original\//.test(parsed.pathname)) {
+                parsed.pathname = parsed.pathname.replace('/t/p/original/', '/t/p/w500/');
+            }
+            return parsed.toString().slice(0, 256);
+        } catch {
+            return '';
+        }
+    }
+
+    function resolveItemPoster(item, extraCandidates = []) {
+        const candidates = [];
+        if (item && typeof item === 'object') {
+            candidates.push(
+                item.poster,
+                item.poster_path,
+                item.coverImage && (item.coverImage.extraLarge || item.coverImage.large || item.coverImage.medium || item.coverImage),
+                item.cover,
+                item.image,
+                item.thumbnail,
+                item.backdrop,
+                item.backdrop_path
+            );
+        }
+        for (const extra of extraCandidates) candidates.push(extra);
+
+        for (const cand of candidates) {
+            if (typeof cand !== 'string' || !cand.trim()) continue;
+            const url = normalizeDiscordImageUrl(cand);
+            if (url) return url;
+        }
+        return '';
     }
 
     function getWatchPartyStateText() {
@@ -100,9 +166,18 @@
         return 'home';
     }
 
+    function looksLikeAnime(item, explicitFlag) {
+        if (explicitFlag) return true;
+        if (!item || typeof item !== 'object') return false;
+        if (item.anilistId || item.anilist_id || item.malId || item.animekaiSlug) return true;
+        const g = Array.isArray(item.genre) ? item.genre.join(' ') : String(item.genre || '');
+        return /anime/i.test(g);
+    }
+
     function detectActivity() {
         const watchPartyText = getWatchPartyStateText();
 
+        // 1. Live TV Player
         if (isVisibleEl('liveTvPlayerModal')) {
             const channelName = getText('liveTvPlayerTitle') || 'Live TV Channel';
             const category = getText('liveTvPlayerCategory') || 'Live TV';
@@ -118,20 +193,29 @@
             };
         }
 
+        // 2. Movie / TV Show / Anime Player
         if (isVisibleEl('playerModal') || isVisibleEl('animeTheater')) {
-            const ctx = window.playContext || {};
-            const title = ctx.title || getText('playerHeaderTitle') || getText('animeTheaterTitle') || 'Streaming';
-            const subtitle = getText('playerSubtitle') || getText('animeTheaterEpisodeTitle') || '';
-            const isAnime = ctx.type === 'anime' || isVisibleEl('animeTheater');
-            const isTv = ctx.type === 'tv' || Boolean(ctx.season || ctx.episode);
+            const ctx = window.__milkboxCurrentPlay || window.playContext || {};
+            const item = ctx.item || (isVisibleEl('animeTheater') ? window.__milkboxCurrentAnime : null) || {};
+            const animePosterEl = document.getElementById('animeLeftPoster');
+            const animePosterSrc = animePosterEl ? animePosterEl.getAttribute('src') || animePosterEl.src || '' : '';
+
+            const title = item.title || ctx.title || getText('animeLeftTitle') || getText('playerHeaderTitle') || 'Streaming';
+            const subtitle = getText('playerSubtitle') || getText('animeBcEp') || '';
+            const isAnime = looksLikeAnime(item, ctx.isAnime || ctx.type === 'anime' || isVisibleEl('animeTheater'));
+            const isTv = !isAnime && (ctx.type === 'tv' || item.type === 'tv' || Boolean(ctx.season || ctx.episode));
+            const epNum = ctx.episode || item.episode || '';
+            const seNum = ctx.season || item.season || '';
 
             let stateLine = watchPartyText;
             if (!stateLine) {
-                if (isAnime && ctx.episode) {
-                    stateLine = `Episode ${ctx.episode}`;
-                } else if (isTv && ctx.season && ctx.episode) {
-                    stateLine = `Season ${ctx.season} · Episode ${ctx.episode}`;
-                } else if (subtitle) {
+                if (isAnime && epNum) {
+                    stateLine = `Episode ${epNum}`;
+                } else if (isAnime && subtitle) {
+                    stateLine = subtitle;
+                } else if (isTv && seNum && epNum) {
+                    stateLine = `Season ${seNum} · Episode ${epNum}`;
+                } else if (subtitle && subtitle !== title) {
                     stateLine = subtitle;
                 } else if (isAnime) {
                     stateLine = 'Watching Anime';
@@ -142,16 +226,14 @@
                 }
             }
 
-            let poster = '';
-            const candidate = ctx.poster || ctx.backdrop || ctx.image || '';
-            if (candidate) {
-                poster = candidate.startsWith('/')
-                    ? `https://image.tmdb.org/t/p/w500${candidate}`
-                    : safeHttpsImage(candidate);
-            }
+            const poster = resolveItemPoster(item, [
+                ctx.poster,
+                ctx.backdrop,
+                animePosterSrc
+            ]);
 
             return {
-                contextKey: `watch:${title}:${ctx.season || ''}:${ctx.episode || ''}`,
+                contextKey: `watch:${title}:${seNum}:${epNum}`,
                 type: 0,
                 details: title,
                 state: stateLine,
@@ -162,11 +244,47 @@
             };
         }
 
+        // 3. Selected Movie / TV Show / Anime Info Modal
+        if (isVisibleEl('infoModal')) {
+            const infoState = window.__milkboxCurrentInfo || {};
+            const item = infoState.item || infoState.rawItem || {};
+            const rawItem = infoState.rawItem || {};
+            const title = item.title || rawItem.title || getText('infoTitle');
+
+            if (title) {
+                const backdropEl = document.getElementById('infoBackdrop');
+                const backdropBg = backdropEl && backdropEl.style ? backdropEl.style.backgroundImage : '';
+                const isAnime = looksLikeAnime(item, infoState.isAnime) || looksLikeAnime(rawItem, false);
+                const isTv = !isAnime && (infoState.type === 'tv' || item.type === 'tv');
+                const typeLabel = isAnime ? 'Anime' : (isTv ? 'TV Show' : 'Movie');
+
+                const poster = resolveItemPoster(item, [
+                    rawItem.poster,
+                    rawItem.poster_path,
+                    rawItem.backdrop,
+                    rawItem.backdrop_path,
+                    backdropBg
+                ]);
+
+                return {
+                    contextKey: `info:${title}`,
+                    type: 0,
+                    details: title,
+                    state: watchPartyText || `Viewing ${typeLabel}`,
+                    largeImage: poster || DEFAULT_ICON_URL,
+                    largeImageText: title,
+                    smallImage: poster ? DEFAULT_ICON_URL : '',
+                    smallImageText: poster ? 'MILKBOX' : ''
+                };
+            }
+        }
+
+        // 4. Manga Reader
         if (isVisibleEl('mangaModal') || isVisibleEl('mangaReaderModal')) {
             const mangaTitle = getText('mangaReadName') || getText('mangaTitle') || 'Reading Manga';
             const chapter = getText('mangaReadChapterLabel') || 'Reading a chapter';
             const coverEl = document.getElementById('mangaCoverImg');
-            const cover = coverEl && coverEl.src ? safeHttpsImage(coverEl.src) : '';
+            const cover = coverEl && coverEl.src ? normalizeDiscordImageUrl(coverEl.src) : '';
             return {
                 contextKey: `manga:${mangaTitle}:${chapter}`,
                 type: 0,
@@ -179,6 +297,7 @@
             };
         }
 
+        // 5. Milkify Music Player
         try {
             const mp = window.musifyPlayer;
             if (mp && mp.isPlaying) {
@@ -189,7 +308,7 @@
                 const artist = (track && track.artist) || getText('musifyNowArtist') || 'Milkify';
                 const artEl = document.getElementById('musifyAlbumArt');
                 const artCandidate = (track && (track.artwork || track.cover)) || (artEl && artEl.src) || '';
-                const artUrl = safeHttpsImage(artCandidate);
+                const artUrl = normalizeDiscordImageUrl(artCandidate);
                 return {
                     contextKey: `music:${songTitle}:${artist}`,
                     type: 0,
@@ -203,24 +322,7 @@
             }
         } catch {}
 
-        if (isVisibleEl('infoModal')) {
-            const infoTitle = getText('infoTitle');
-            if (infoTitle) {
-                const posterEl = document.getElementById('infoPoster');
-                const poster = posterEl && posterEl.src ? safeHttpsImage(posterEl.src) : '';
-                return {
-                    contextKey: `info:${infoTitle}`,
-                    type: 0,
-                    details: infoTitle,
-                    state: watchPartyText || 'Viewing details',
-                    largeImage: poster || DEFAULT_ICON_URL,
-                    largeImageText: infoTitle,
-                    smallImage: poster ? DEFAULT_ICON_URL : '',
-                    smallImageText: poster ? 'MILKBOX' : ''
-                };
-            }
-        }
-
+        // 6. Default Browsing State
         const section = detectActiveSection();
         return {
             contextKey: 'browsing',
@@ -287,7 +389,7 @@
             window.dispatchEvent(new CustomEvent('milkbox:presence', { detail: window.__MILKBOX_DISCORD_PRESENCE__ }));
         } catch {}
 
-        const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.startTimestamp]);
+        const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.smallImage, payload.startTimestamp]);
         const now = Date.now();
         if (!force && sig === lastSignature && now - lastPushAt < 15000) return;
 
@@ -299,6 +401,9 @@
     function start() {
         sync(true);
         setInterval(() => sync(false), 1500);
+        window.addEventListener('milkbox:media-change', () => {
+            setTimeout(() => sync(true), 80);
+        });
 
         window.addEventListener('beforeunload', () => {
             try {
