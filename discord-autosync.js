@@ -341,7 +341,7 @@
 
     async function pushToDiscordBridge(payload) {
         const now = Date.now();
-        if (now < retryAfter) return;
+        if (now < retryAfter) return false;
         try {
             const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
             const timer = controller ? setTimeout(() => controller.abort(), 1500) : null;
@@ -353,8 +353,10 @@
             });
             if (timer) clearTimeout(timer);
             if (!res.ok) throw new Error('Bridge error');
+            return true;
         } catch {
             retryAfter = Date.now() + 8000;
+            return false;
         }
     }
 
@@ -367,15 +369,33 @@
         return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
     }
 
-    function getLiveMediaPlayback() {
-        // 1. Direct <video> inside playerFrame (Milkbox HLS / direct streams)
+    function findActiveVideoElement() {
         const pf = document.getElementById('playerFrame');
-        const vid = pf ? pf.querySelector('video') : null;
+        if (!pf) return null;
+        const direct = pf.querySelector('video');
+        if (direct && direct.style.display !== 'none') return direct;
+        const iframes = pf.querySelectorAll('iframe');
+        for (const ifr of iframes) {
+            try {
+                const doc = ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document);
+                if (doc) {
+                    const v = doc.querySelector('video');
+                    if (v && v.style.display !== 'none') return v;
+                }
+            } catch {}
+        }
+        return direct || null;
+    }
+
+    function getLiveMediaPlayback() {
+        // 1. Direct <video> inside playerFrame OR same-origin /milkbox-embed.html iframe
+        const vid = findActiveVideoElement();
         if (vid && Number.isFinite(vid.currentTime) && vid.currentTime >= 0) {
+            const isInitialBuffering = vid.paused && vid.readyState < 2 && vid.currentTime < 0.5;
             return {
                 currentTime: vid.currentTime,
                 duration: Number.isFinite(vid.duration) ? vid.duration : 0,
-                paused: Boolean(vid.paused)
+                paused: isInitialBuffering ? false : Boolean(vid.paused)
             };
         }
 
@@ -384,7 +404,7 @@
         if (clock && typeof clock === 'object' && Number.isFinite(clock.currentTime)) {
             const extra = clock.paused ? 0 : Math.max(0, (Date.now() - (clock.updatedAt || Date.now())) / 1000);
             return {
-                currentTime: clock.currentTime + extra,
+                currentTime: Math.max(0, clock.currentTime + extra),
                 duration: Number.isFinite(clock.duration) ? clock.duration : 0,
                 paused: Boolean(clock.paused)
             };
@@ -401,18 +421,24 @@
 
         const isWatchingVideo = act.contextKey.startsWith('watch:');
         const isListeningMusic = act.contextKey.startsWith('music:');
+        const contextChanged = act.contextKey !== lastContextKey;
 
-        if (act.contextKey !== lastContextKey) {
+        if (contextChanged) {
             if (act.contextKey === 'browsing') {
                 activityStartedAt = getInitialBrowsingStart();
             } else if (isWatchingVideo) {
                 const mediaClock = getLiveMediaPlayback();
                 const resumeSec = mediaClock ? mediaClock.currentTime : Number((window.__milkboxCurrentPlay && window.__milkboxCurrentPlay.resumeTime) || 0);
-                activityStartedAt = now - Math.floor(Math.max(0, resumeSec) * 1000);
+                isPaused = Boolean(mediaClock && mediaClock.paused);
+                activityStartedAt = Math.min(now, now - Math.floor(Math.max(0, resumeSec) * 1000));
+                if (isPaused) {
+                    resolvedState = resumeSec > 1 ? `Paused · ${formatTimeShort(resumeSec)}` : 'Paused';
+                }
             } else if (isListeningMusic) {
                 const audioEl = window.musifyPlayer && window.musifyPlayer.audio;
                 const cur = audioEl && Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
-                activityStartedAt = now - Math.floor(Math.max(0, cur) * 1000);
+                isPaused = Boolean(audioEl && audioEl.paused);
+                activityStartedAt = Math.min(now, now - Math.floor(Math.max(0, cur) * 1000));
             } else {
                 activityStartedAt = now;
             }
@@ -422,13 +448,13 @@
             if (mediaClock) {
                 isPaused = Boolean(mediaClock.paused);
                 if (!isPaused) {
-                    const targetStart = now - Math.floor(Math.max(0, mediaClock.currentTime) * 1000);
-                    // Only re-anchor Discord's clock on real seeks/resumes (> 3s drift) so the timer never stutters
-                    if (Math.abs(targetStart - activityStartedAt) > 3500) {
+                    const targetStart = Math.min(now, now - Math.floor(Math.max(0, mediaClock.currentTime) * 1000));
+                    // Re-anchor Discord's elapsed timer whenever playback jumps or drifts > 1.8s (seek, resume, buffer)
+                    if (Math.abs(targetStart - activityStartedAt) > 1800) {
                         activityStartedAt = targetStart;
                     }
-                } else if (mediaClock.currentTime > 1) {
-                    resolvedState = `Paused · ${formatTimeShort(mediaClock.currentTime)}`;
+                } else {
+                    resolvedState = mediaClock.currentTime > 1 ? `Paused · ${formatTimeShort(mediaClock.currentTime)}` : 'Paused';
                 }
             }
         } else if (isListeningMusic) {
@@ -436,8 +462,8 @@
             if (audioEl && Number.isFinite(audioEl.currentTime)) {
                 isPaused = Boolean(audioEl.paused);
                 if (!isPaused) {
-                    const targetStart = now - Math.floor(Math.max(0, audioEl.currentTime) * 1000);
-                    if (Math.abs(targetStart - activityStartedAt) > 3500) {
+                    const targetStart = Math.min(now, now - Math.floor(Math.max(0, audioEl.currentTime) * 1000));
+                    if (Math.abs(targetStart - activityStartedAt) > 1800) {
                         activityStartedAt = targetStart;
                     }
                 }
@@ -471,20 +497,26 @@
             window.dispatchEvent(new CustomEvent('milkbox:presence', { detail: window.__MILKBOX_DISCORD_PRESENCE__ }));
         } catch {}
 
-        const startBucket = payload.startTimestamp ? Math.round(payload.startTimestamp / 1000) : 'paused';
+        const startBucket = payload.startTimestamp ? Math.floor(payload.startTimestamp / 1000) : 'paused';
         const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.smallImage, startBucket]);
-        if (!force && sig === lastSignature && now - lastPushAt < 15000) return;
+        const heartbeatDue = (now - lastPushAt) >= 12000;
+        if (sig === lastSignature && !heartbeatDue && !(force && lastPushAt === 0)) return;
 
+        if (now < retryAfter) return;
         lastSignature = sig;
         lastPushAt = now;
-        pushToDiscordBridge(payload);
+        pushToDiscordBridge(payload).then((ok) => {
+            if (!ok) {
+                lastSignature = '';
+            }
+        });
     }
 
     function start() {
         sync(true);
-        setInterval(() => sync(false), 1500);
+        setInterval(() => sync(false), 1200);
         window.addEventListener('milkbox:media-change', () => {
-            setTimeout(() => sync(true), 80);
+            setTimeout(() => sync(false), 80);
         });
 
         window.addEventListener('beforeunload', () => {

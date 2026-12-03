@@ -1893,11 +1893,16 @@ function _milkboxCreateNativePlayer(container, sourceUrl, titleText, subtitleTex
             window._pendingResumeTime = 0;
         }
     };
-    video.addEventListener('play', updatePlayState);
+    video.addEventListener('play', () => {
+        updatePlayState();
+        if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true, false);
+        }
+    });
     video.addEventListener('pause', () => {
         updatePlayState();
         if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
-            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true);
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true, true);
         }
     });
     video.addEventListener('loadedmetadata', () => {
@@ -1923,16 +1928,21 @@ function _milkboxCreateNativePlayer(container, sourceUrl, titleText, subtitleTex
             if (seekProgress) seekProgress.style.width = `${pct}%`;
         }
         if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
-            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration);
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, false, video.paused);
         }
     });
     video.addEventListener('seeked', () => {
         if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
-            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true);
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true, video.paused);
         }
     });
     video.addEventListener('waiting', () => { loading.hidden = false; });
-    video.addEventListener('playing', () => { loading.hidden = true; });
+    video.addEventListener('playing', () => {
+        loading.hidden = true;
+        if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true, false);
+        }
+    });
     video.addEventListener('canplay', () => {
         loading.hidden = true;
         applyPendingResume();
@@ -1944,7 +1954,7 @@ function _milkboxCreateNativePlayer(container, sourceUrl, titleText, subtitleTex
         updatePlayState();
         player.classList.remove('controls-hidden');
         if (typeof window.onMilkboxVideoTimeUpdate === 'function') {
-            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true);
+            window.onMilkboxVideoTimeUpdate(video.currentTime, video.duration, true, true);
         }
     });
     seek.addEventListener('input', () => {

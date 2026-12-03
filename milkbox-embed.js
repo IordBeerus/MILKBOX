@@ -415,6 +415,28 @@
     
     let hlsInstance = null;
     let nativeEventsBound = false;
+    let lastParentReportAt = 0;
+
+    function reportPlaybackToParent(eventName, force = false) {
+        try {
+            if (!window.parent || window.parent === window) return;
+            const now = Date.now();
+            if (!force && now - lastParentReportAt < 900) return;
+            lastParentReportAt = now;
+            const v = elements.nativeVideo;
+            const usingNative = Boolean(v && v.style.display !== 'none');
+            const cur = usingNative && Number.isFinite(v.currentTime) ? v.currentTime : (state.currentTime || 0);
+            const dur = usingNative && Number.isFinite(v.duration) ? v.duration : (state.duration || 0);
+            const paused = usingNative ? Boolean(v.paused) : !state.isPlaying;
+            window.parent.postMessage({
+                type: 'MILKBOX_EMBED_TIME',
+                event: eventName || 'timeupdate',
+                currentTime: cur,
+                duration: dur,
+                paused
+            }, '*');
+        } catch {}
+    }
 
     function bindNativeVideoEvents() {
         if (nativeEventsBound) return;
@@ -431,8 +453,16 @@
                 elements.scrubThumb.style.left = `${pct}%`;
             }
             updateSubtitleOverlay();
+            reportPlaybackToParent('timeupdate', false);
         });
-        v.addEventListener('seeked', updateSubtitleOverlay);
+        v.addEventListener('seeked', () => {
+            updateSubtitleOverlay();
+            reportPlaybackToParent('seeked', true);
+        });
+        v.addEventListener('loadedmetadata', () => {
+            state.duration = v.duration || 0;
+            reportPlaybackToParent('loadedmetadata', true);
+        });
         v.addEventListener('progress', () => {
             if (v.buffered.length > 0 && v.duration) {
                 const pct = (v.buffered.end(v.buffered.length - 1) / v.duration) * 100;
@@ -444,18 +474,25 @@
             elements.player.classList.remove('is-paused');
             elements.playBtn.querySelector('.mb-icon-play').style.display = 'none';
             elements.playBtn.querySelector('.mb-icon-pause').style.display = 'block';
+            reportPlaybackToParent('play', true);
+        });
+        v.addEventListener('playing', () => {
+            hideLoader();
+            state.isPlaying = true;
+            reportPlaybackToParent('playing', true);
         });
         v.addEventListener('pause', () => {
             state.isPlaying = false;
             elements.player.classList.add('is-paused');
             elements.playBtn.querySelector('.mb-icon-play').style.display = 'block';
             elements.playBtn.querySelector('.mb-icon-pause').style.display = 'none';
+            reportPlaybackToParent('pause', true);
         });
         v.addEventListener('ended', () => {
+            reportPlaybackToParent('ended', true);
             triggerUpNext();
         });
         v.addEventListener('waiting', () => showLoader('Buffering stream…'));
-        v.addEventListener('playing', () => hideLoader());
     }
 
     function renderQualityMenu() {
@@ -1508,7 +1545,11 @@
                 }
             }
 
-            
+            // Forward inner third-party player time/pause/play/MEDIA_DATA events up to parent MILKBOX window
+            if (e.source !== window.parent && window.parent && window.parent !== window && data.type !== 'MILKBOX_EMBED_TIME') {
+                try { window.parent.postMessage(e.data, '*'); } catch {}
+            }
+
             const raw = typeof e.data === 'string' ? e.data : JSON.stringify(e.data);
             if (/\b(ended|finish|complete|video_ended|onEnded)\b/i.test(raw)) {
                 triggerUpNext();

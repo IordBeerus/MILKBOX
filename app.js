@@ -5231,7 +5231,10 @@ async function playX8rrMoviesStream(item, type, season = 1, episode = 1) {
     const subText = isTV ? `Season ${season} • Episode ${episode}` : (item.year ? `${item.year}` : '');
 
     // Synchronize playContext and page episode selector for TV shows
-    playContext = { item, type: isTV ? 'tv' : 'movie', season, episode };
+    const prevResumeTime = (playContext && playContext.item === item && Number(playContext.resumeTime)) ? Number(playContext.resumeTime) : 0;
+    playContext = isTV
+        ? { item, type: 'tv', season, episode, resumeTime: prevResumeTime }
+        : { item, type: 'movie', resumeTime: prevResumeTime };
     window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(item) };
     try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     const epSelector = document.getElementById('episodeSelector');
@@ -6478,13 +6481,24 @@ function playItem(item, type) {
         }
     } else if (type === 'movie' || item.type === 'movie') {
         const saved = typeof getMovieLastProgress === 'function' ? getMovieLastProgress(item) : null;
-        if (saved && saved.currentTime > 5) {
-            initialOffset = saved.currentTime;
+        const histSaved = (!saved || !(saved.currentTime > 5)) ? getSavedWatchHistoryTime(item, 'movie') : null;
+        const resumeSec = (saved && saved.currentTime > 5) ? saved.currentTime : (histSaved || 0);
+        if (resumeSec > 5) {
+            initialOffset = resumeSec;
             playContext.resumeTime = initialOffset;
             window._pendingResumeTime = initialOffset;
             const timeStr = formatTimeDisplay(initialOffset);
             try { toast(`Resuming ${item.title} at ${timeStr}`, 'info'); } catch {}
             setTimeout(() => showPlayerResumePill(initialOffset), 400);
+        }
+    } else if (type === 'tv' || item.type === 'tv') {
+        const hist = getSavedWatchHistoryEntry(item, 'tv');
+        if (hist && hist.currentTime > 5) {
+            if (hist.season) playContext.season = hist.season;
+            if (hist.episode) playContext.episode = hist.episode;
+            initialOffset = hist.currentTime;
+            playContext.resumeTime = initialOffset;
+            window._pendingResumeTime = initialOffset;
         }
     }
     startPlaybackTimeTracking(item, initialOffset);
@@ -6826,6 +6840,13 @@ function playTmdbEpisode(tvItem, season, episode, server) {
         const saved = getAnimeLastProgress(tvItem, seNum, epNum);
         if (saved && (saved.episode === epNum || isMovie) && saved.currentTime > 5) {
             initialOffset = saved.currentTime;
+            window._pendingResumeTime = initialOffset;
+            setTimeout(() => showPlayerResumePill(initialOffset), 400);
+        }
+    } else {
+        const histSec = getSavedWatchHistoryTime(tvItem, isMovie ? 'movie' : 'tv', seNum, epNum);
+        if (histSec > 5) {
+            initialOffset = histSec;
             window._pendingResumeTime = initialOffset;
             setTimeout(() => showPlayerResumePill(initialOffset), 400);
         }
@@ -8948,12 +8969,58 @@ let _playbackWatchStart = 0;
 let _playbackStartOffset = 0;
 let _playbackWatchInterval = null;
 let _lastTimeUpdateCommit = 0;
+let _lastExternalPlayerMsgAt = 0;
 
-function syncPlaybackClockGlobal(currentTime, duration, paused = false) {
+function getSavedWatchHistoryEntry(item, type, season = null, episode = null) {
+    if (!item) return null;
+    try {
+        const history = typeof getWatchHistory === 'function' ? getWatchHistory() : [];
+        const idStr = String(item.id || item.tmdbId || item.title || '');
+        const tmdbStr = item.tmdbId ? String(item.tmdbId) : '';
+        const match = history.find(h => {
+            if (!h) return false;
+            const sameId = String(h.id) === idStr || (tmdbStr && String(h.id) === tmdbStr);
+            if (!sameId) return false;
+            if (type === 'tv' && season != null && episode != null) {
+                return Number(h.season || 1) === Number(season) && Number(h.episode || 1) === Number(episode);
+            }
+            return true;
+        });
+        return match || null;
+    } catch {
+        return null;
+    }
+}
+
+function getSavedWatchHistoryTime(item, type, season = null, episode = null) {
+    const entry = getSavedWatchHistoryEntry(item, type, season, episode);
+    return entry && Number(entry.currentTime) > 5 ? Number(entry.currentTime) : 0;
+}
+
+function getActivePlayerVideoElement() {
+    const pf = document.getElementById('playerFrame');
+    if (!pf) return null;
+    const direct = pf.querySelector('video');
+    if (direct && direct.style.display !== 'none') return direct;
+    const iframes = pf.querySelectorAll('iframe');
+    for (const ifr of iframes) {
+        try {
+            const doc = ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document);
+            if (doc) {
+                const v = doc.querySelector('video');
+                if (v && v.style.display !== 'none') return v;
+            }
+        } catch {}
+    }
+    return direct || null;
+}
+
+function syncPlaybackClockGlobal(currentTime, duration, paused = false, source = 'auto') {
     window.__milkboxPlaybackClock = {
         currentTime: Math.max(0, Number(currentTime) || 0),
         duration: Math.max(0, Number(duration) || 0),
         paused: Boolean(paused),
+        source,
         updatedAt: Date.now()
     };
 }
@@ -8965,26 +9032,40 @@ function startPlaybackTimeTracking(item, initialOffset = 0) {
     _playbackStartOffset = _liveTrackedTime;
     _playbackWatchStart = Date.now();
     _lastTimeUpdateCommit = Date.now();
-    syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false);
+    _lastExternalPlayerMsgAt = 0;
+    syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false, 'init');
     try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
 
     if (_playbackWatchInterval) clearInterval(_playbackWatchInterval);
     _playbackWatchInterval = setInterval(() => {
-        if (!document.body.classList.contains('player-active') || document.hidden) return;
-        const pf = document.getElementById('playerFrame');
-        const vid = pf ? pf.querySelector('video') : null;
-        if (vid && !isNaN(vid.currentTime)) {
-            if (!vid.paused) {
+        const modal = document.getElementById('playerModal');
+        const playerOpen = document.body.classList.contains('player-active') || Boolean(modal && modal.classList.contains('active'));
+        if (!playerOpen) return;
+
+        const vid = getActivePlayerVideoElement();
+        if (vid && Number.isFinite(vid.currentTime)) {
+            const isBufferingStart = vid.paused && vid.readyState < 2 && vid.currentTime < 0.5;
+            const effectivePaused = isBufferingStart ? false : Boolean(vid.paused);
+            if (!effectivePaused) {
                 _liveTrackedTime = Math.max(0, Math.floor(vid.currentTime));
                 _liveTrackedDuration = Math.max(0, Math.floor(vid.duration || 0));
                 _playbackStartOffset = _liveTrackedTime;
                 _playbackWatchStart = Date.now();
             }
-            syncPlaybackClockGlobal(vid.currentTime, vid.duration || 0, vid.paused);
+            if (!isBufferingStart) {
+                syncPlaybackClockGlobal(vid.currentTime, vid.duration || 0, effectivePaused, 'video');
+            }
         } else {
-            const elapsed = Math.floor((Date.now() - _playbackWatchStart) / 1000);
-            _liveTrackedTime = _playbackStartOffset + elapsed;
-            syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false);
+            const curClock = window.__milkboxPlaybackClock;
+            // Never overwrite a paused embed or recent real postMessage timestamp with a fake wall clock
+            if (curClock && curClock.paused) {
+                _playbackStartOffset = Math.floor(curClock.currentTime || _liveTrackedTime);
+                _playbackWatchStart = Date.now();
+            } else if (Date.now() - _lastExternalPlayerMsgAt > 5000) {
+                const elapsed = Math.floor((Date.now() - _playbackWatchStart) / 1000);
+                _liveTrackedTime = _playbackStartOffset + elapsed;
+                syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false, 'timer');
+            }
         }
 
         if (playContext && playContext.item && _liveTrackedTime > 2) {
@@ -9000,13 +9081,13 @@ function stopPlaybackTimeTracking() {
         _playbackWatchInterval = null;
     }
     _playbackWatchStart = 0;
+    _lastExternalPlayerMsgAt = 0;
     window.__milkboxPlaybackClock = null;
 }
 
 function flushPlaybackTimestamp() {
     if (!playContext || !playContext.item) return;
-    const pf = document.getElementById('playerFrame');
-    const vid = pf ? pf.querySelector('video') : null;
+    const vid = getActivePlayerVideoElement();
     let cur = null;
     let dur = null;
     if (vid && !isNaN(vid.currentTime)) {
@@ -9102,16 +9183,26 @@ function commitTimestampProgress(item, currentTime, duration, force = false) {
 }
 
 
-window.onMilkboxVideoTimeUpdate = (currentTime, duration, force = false) => {
+window.onMilkboxVideoTimeUpdate = (currentTime, duration, force = false, explicitPaused = undefined) => {
     if (!playContext || !playContext.item) return;
-    const pf = document.getElementById('playerFrame');
-    const vid = pf ? pf.querySelector('video') : null;
-    const isPaused = Boolean(vid && vid.paused);
-    _liveTrackedTime = Math.max(0, Math.floor(currentTime || 0));
-    _liveTrackedDuration = Math.max(0, Math.floor(duration || 0));
+    const vid = getActivePlayerVideoElement();
+    const isPaused = typeof explicitPaused === 'boolean' ? explicitPaused : Boolean(vid && vid.paused);
+    const prevClock = window.__milkboxPlaybackClock;
+    const prevTime = prevClock ? (prevClock.currentTime + (prevClock.paused ? 0 : Math.max(0, (Date.now() - (prevClock.updatedAt || Date.now())) / 1000))) : _liveTrackedTime;
+    const prevPaused = Boolean(prevClock && prevClock.paused);
+    const nextTime = Math.max(0, Number(currentTime) || 0);
+    const nextDur = Math.max(0, Number(duration) || 0);
+
+    _liveTrackedTime = Math.floor(nextTime);
+    _liveTrackedDuration = Math.floor(nextDur);
     _playbackStartOffset = _liveTrackedTime;
     _playbackWatchStart = Date.now();
-    syncPlaybackClockGlobal(currentTime || 0, duration || 0, isPaused);
+    syncPlaybackClockGlobal(nextTime, nextDur, isPaused, 'video');
+
+    if (force || isPaused !== prevPaused || Math.abs(nextTime - prevTime) >= 1.8) {
+        try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
+    }
+
     const now = Date.now();
     if (force || !_lastTimeUpdateCommit || now - _lastTimeUpdateCommit >= 2000) {
         _lastTimeUpdateCommit = now;
@@ -9136,46 +9227,100 @@ window.addEventListener('message', (e) => {
         }
         if (!msg || typeof msg !== 'object') return;
 
-        const evtName = String(msg.event || (msg.data && msg.data.event) || '').toLowerCase();
-        const isPauseEvent = evtName === 'pause' || msg.paused === true || (msg.data && msg.data.paused === true);
-        const isPlayEvent = evtName === 'play' || evtName === 'playing' || msg.paused === false || (msg.data && msg.data.paused === false);
-
-        const checkTime = (val) => (typeof val === 'number' && !isNaN(val) && val >= 0) ? val : null;
-        let cur = checkTime(msg.currentTime) ?? checkTime(msg.time) ?? checkTime(msg.seconds) ?? checkTime(msg.position) ?? checkTime(msg.value);
-        if (cur == null && msg.data && typeof msg.data === 'object') {
-            cur = checkTime(msg.data.currentTime) ?? checkTime(msg.data.time) ?? checkTime(msg.data.position) ?? checkTime(msg.data.value) ?? checkTime(msg.data.seconds);
-            if (cur == null && msg.data.progress && typeof msg.data.progress === 'object') {
-                cur = checkTime(msg.data.progress.watched);
+        const checkTime = (val) => {
+            if (typeof val === 'number' && Number.isFinite(val) && val >= 0) return val;
+            if (typeof val === 'string' && val.trim() !== '') {
+                const n = Number(val);
+                if (Number.isFinite(n) && n >= 0) return n;
             }
-        }
-        if (cur == null && msg.detail && typeof msg.detail === 'object') {
-            cur = checkTime(msg.detail.currentTime) ?? checkTime(msg.detail.time) ?? checkTime(msg.detail.position);
-        }
+            return null;
+        };
 
+        const msgType = String(msg.type || '').toUpperCase();
+        const evtName = String(
+            msg.event ||
+            msg.action ||
+            (msg.data && (msg.data.event || msg.data.action)) ||
+            (msg.payload && (msg.payload.event || msg.payload.action)) ||
+            ''
+        ).toLowerCase();
+
+        const explicitPaused =
+            typeof msg.paused === 'boolean' ? msg.paused :
+            (msg.data && typeof msg.data.paused === 'boolean' ? msg.data.paused :
+            (msg.payload && typeof msg.payload.paused === 'boolean' ? msg.payload.paused :
+            (typeof msg.playing === 'boolean' ? !msg.playing :
+            (msg.data && typeof msg.data.playing === 'boolean' ? !msg.data.playing : null))));
+
+        const isPauseEvent = evtName === 'pause' || evtName === 'paused' || evtName === 'ended' || explicitPaused === true;
+        const isPlayEvent = evtName === 'play' || evtName === 'playing' || explicitPaused === false;
+        const isSeekEvent = evtName === 'seek' || evtName === 'seeked';
+
+        let cur = checkTime(msg.currentTime) ?? checkTime(msg.time) ?? checkTime(msg.timestamp) ?? checkTime(msg.seconds) ?? checkTime(msg.position) ?? checkTime(msg.value);
         let dur = checkTime(msg.duration) ?? checkTime(msg.totalTime) ?? checkTime(msg.length);
-        if (dur == null && msg.data && typeof msg.data === 'object') {
-            dur = checkTime(msg.data.duration) ?? checkTime(msg.data.totalTime);
-            if (dur == null && msg.data.progress && typeof msg.data.progress === 'object') {
-                dur = checkTime(msg.data.progress.duration);
+
+        const nestedSources = [msg.data, msg.payload, msg.detail].filter(o => o && typeof o === 'object');
+        for (const src of nestedSources) {
+            if (cur == null) {
+                cur = checkTime(src.currentTime) ?? checkTime(src.time) ?? checkTime(src.timestamp) ?? checkTime(src.position) ?? checkTime(src.value) ?? checkTime(src.seconds);
+            }
+            if (dur == null) {
+                dur = checkTime(src.duration) ?? checkTime(src.totalTime) ?? checkTime(src.length);
+            }
+            if (src.progress && typeof src.progress === 'object') {
+                if (cur == null) cur = checkTime(src.progress.watched) ?? checkTime(src.progress.currentTime);
+                if (dur == null) dur = checkTime(src.progress.duration);
             }
         }
 
-        if (cur != null && !isNaN(cur) && cur >= 0) {
+        // VidLink / VidFast MEDIA_DATA format: { type: 'MEDIA_DATA', data: { [tmdbId]: { progress: { watched, duration }, show_progress: { s1e1: { progress: { watched, duration } } } } } }
+        if (cur == null && msgType === 'MEDIA_DATA' && msg.data && typeof msg.data === 'object') {
+            const tmdbKey = String(playContext.item.tmdbId || playContext.item.id || '');
+            const entry = (tmdbKey && msg.data[tmdbKey]) || Object.values(msg.data).find(v => v && typeof v === 'object' && (v.progress || v.show_progress));
+            if (entry && typeof entry === 'object') {
+                const isTv = playContext.type === 'tv';
+                const se = playContext.season || 1;
+                const ep = playContext.episode || 1;
+                const epKey = `s${se}e${ep}`;
+                const epEntry = isTv && entry.show_progress && entry.show_progress[epKey];
+                const prog = (epEntry && epEntry.progress) || entry.progress;
+                if (prog && typeof prog === 'object') {
+                    cur = checkTime(prog.watched) ?? checkTime(prog.currentTime);
+                    if (dur == null) dur = checkTime(prog.duration);
+                }
+            }
+        }
+
+        // Ignore giant epoch timestamps (e.g. Date.now() > 1e9) mistakenly passed as `timestamp`
+        if (cur != null && cur > 86400 * 7) cur = null;
+
+        if (cur != null && cur >= 0) {
+            const prevClock = window.__milkboxPlaybackClock;
+            const prevTime = prevClock ? (prevClock.currentTime + (prevClock.paused ? 0 : Math.max(0, (Date.now() - (prevClock.updatedAt || Date.now())) / 1000))) : _liveTrackedTime;
+            const prevPaused = Boolean(prevClock && prevClock.paused);
+            const nextPaused = isPauseEvent ? true : (isPlayEvent ? false : prevPaused);
+
+            _lastExternalPlayerMsgAt = Date.now();
             _liveTrackedTime = Math.floor(cur);
-            if (dur != null && !isNaN(dur) && dur > 0) _liveTrackedDuration = Math.floor(dur);
+            if (dur != null && dur > 0) _liveTrackedDuration = Math.floor(dur);
             _playbackStartOffset = _liveTrackedTime;
             _playbackWatchStart = Date.now();
-            const prevPaused = Boolean(window.__milkboxPlaybackClock && window.__milkboxPlaybackClock.paused);
-            const nextPaused = isPauseEvent ? true : (isPlayEvent ? false : prevPaused);
-            syncPlaybackClockGlobal(cur, _liveTrackedDuration, nextPaused);
+            syncPlaybackClockGlobal(cur, _liveTrackedDuration, nextPaused, 'embed');
             commitTimestampProgress(playContext.item, _liveTrackedTime, _liveTrackedDuration);
+
+            if (isSeekEvent || nextPaused !== prevPaused || Math.abs(cur - prevTime) >= 1.8) {
+                try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
+            }
         } else if (isPauseEvent || isPlayEvent) {
-            const elapsed = _playbackWatchStart > 0 ? Math.floor((Date.now() - _playbackWatchStart) / 1000) : 0;
-            const curEst = Math.max(_liveTrackedTime, _playbackStartOffset + (isPauseEvent ? elapsed : 0));
-            _liveTrackedTime = curEst;
-            _playbackStartOffset = curEst;
+            _lastExternalPlayerMsgAt = Date.now();
+            const prevClock = window.__milkboxPlaybackClock;
+            const curEst = prevClock
+                ? Math.max(0, prevClock.currentTime + (prevClock.paused ? 0 : Math.max(0, (Date.now() - (prevClock.updatedAt || Date.now())) / 1000)))
+                : _liveTrackedTime;
+            _liveTrackedTime = Math.floor(curEst);
+            _playbackStartOffset = _liveTrackedTime;
             _playbackWatchStart = Date.now();
-            syncPlaybackClockGlobal(curEst, _liveTrackedDuration, isPauseEvent);
+            syncPlaybackClockGlobal(curEst, _liveTrackedDuration, isPauseEvent, 'embed');
             try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
         }
     } catch {}

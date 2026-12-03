@@ -1848,6 +1848,13 @@ async function handleScramjetProxy(req, res, requestPath, query) {
                     setTimeout(hideOverlay, 150);
                 });
             }
+            window.addEventListener('message', function(e) {
+                try {
+                    if (ifr && e.source === ifr.contentWindow && window.parent && window.parent !== window) {
+                        window.parent.postMessage(e.data, '*');
+                    }
+                } catch(err) {}
+            });
             setTimeout(hideOverlay, 600);
 
             var mirrors = ${JSON.stringify(mirrors)};
