@@ -6308,11 +6308,12 @@ function syncPlayerHeader(item, type, season, episode) {
     if (!item) return;
     const headerTitle = document.getElementById('playerHeaderTitle');
     const headerBadge = document.getElementById('playerHeaderBadge');
+    const isMovie = type === 'movie' || item.type === 'movie' || item.media_type === 'movie';
     const isAni = isAnime(item);
-    const isTv = !isAni && (type === 'tv' || item.type === 'tv');
+    const isTv = !isAni && !isMovie && (type === 'tv' || item.type === 'tv' || item.media_type === 'tv');
     const baseTitle = item.title || item.name || 'Now Playing';
     let displayTitle = baseTitle;
-    if (isAni && episode && type !== 'movie' && item.type !== 'movie') {
+    if (isAni && !isMovie && episode) {
         displayTitle = `${baseTitle} · Ep ${episode}`;
     } else if (isTv && season && episode) {
         displayTitle = `${baseTitle} · S${season} E${episode}`;

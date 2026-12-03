@@ -202,16 +202,19 @@
 
             const title = item.title || ctx.title || getText('animeLeftTitle') || getText('playerHeaderTitle') || 'Streaming';
             const subtitle = getText('playerSubtitle') || getText('animeBcEp') || '';
+            const isMovie = ctx.type === 'movie' || item.type === 'movie' || item.media_type === 'movie';
             const isAnime = looksLikeAnime(item, ctx.isAnime || ctx.type === 'anime' || isVisibleEl('animeTheater'));
-            const isTv = !isAnime && (ctx.type === 'tv' || item.type === 'tv' || Boolean(ctx.season || ctx.episode));
-            const epNum = ctx.episode || item.episode || '';
-            const seNum = ctx.season || item.season || '';
+            const isTv = !isMovie && !isAnime && (ctx.type === 'tv' || item.type === 'tv' || item.media_type === 'tv');
+            const epNum = !isMovie ? (ctx.episode || item.episode || '') : '';
+            const seNum = !isMovie ? (ctx.season || item.season || '') : '';
 
             let stateLine = watchPartyText;
             if (!stateLine) {
-                if (isAnime && epNum) {
+                if (isMovie) {
+                    stateLine = isAnime ? 'Watching Anime Movie' : 'Watching Movie';
+                } else if (isAnime && epNum) {
                     stateLine = `Episode ${epNum}`;
-                } else if (isAnime && subtitle) {
+                } else if (isAnime && subtitle && !/^season\s+1\b/i.test(subtitle)) {
                     stateLine = subtitle;
                 } else if (isTv && seNum && epNum) {
                     stateLine = `Season ${seNum} · Episode ${epNum}`;
