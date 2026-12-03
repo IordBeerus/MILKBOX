@@ -4088,6 +4088,10 @@ body.player-active .musify-bottom-player {
     align-items: stretch !important;
     justify-content: flex-start !important;
 }
+.modal.player-modal:not(.active),
+.player-modal:not(.active) {
+    display: none !important;
+}
 .modal.player-modal.active,
 .player-modal.active {
     display: flex !important;

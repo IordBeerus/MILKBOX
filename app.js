@@ -6304,6 +6304,23 @@ async function playDirectVideo(item, subtitleText = '') {
     }
 }
 
+function syncPlayerHeader(item, type, season, episode) {
+    if (!item) return;
+    const headerTitle = document.getElementById('playerHeaderTitle');
+    const headerBadge = document.getElementById('playerHeaderBadge');
+    const isAni = isAnime(item);
+    const isTv = !isAni && (type === 'tv' || item.type === 'tv');
+    const baseTitle = item.title || item.name || 'Now Playing';
+    let displayTitle = baseTitle;
+    if (isAni && episode && type !== 'movie' && item.type !== 'movie') {
+        displayTitle = `${baseTitle} · Ep ${episode}`;
+    } else if (isTv && season && episode) {
+        displayTitle = `${baseTitle} · S${season} E${episode}`;
+    }
+    if (headerTitle) headerTitle.textContent = displayTitle;
+    if (headerBadge) headerBadge.textContent = isAni ? 'Anime' : (isTv ? 'Series' : 'Movie');
+}
+
 function renderPlay() {
     const frame = document.getElementById('playerFrame');
     const subtitle = document.getElementById('playerSubtitle');
@@ -6311,6 +6328,7 @@ function renderPlay() {
     if (!playContext) return;
     try { hidePopupShield(); } catch {}
     const { item, type } = playContext;
+    syncPlayerHeader(item, type, playContext.season, playContext.episode);
 
     const isAnimeTitle = isAnime(item);
     if (isAnimeTitle && !['direct', 'milkbox', 'pstream'].includes(effectiveServerFor(item, type))) {
@@ -6422,10 +6440,7 @@ function playItem(item, type) {
     const modal = document.getElementById('playerModal');
     const frame = document.getElementById('playerFrame');
     const title = document.getElementById('playerTitle');
-    const headerTitle = document.getElementById('playerHeaderTitle');
-    const headerBadge = document.getElementById('playerHeaderBadge');
-    if (headerTitle) headerTitle.textContent = item.title || 'Now Playing';
-    if (headerBadge) headerBadge.textContent = isAnime(item) ? 'Anime' : (type === 'tv' ? 'Series' : 'Movie');
+    syncPlayerHeader(item, type);
     try {
         const q = new URLSearchParams();
         if (item.id) q.set('id', item.id);
@@ -6824,6 +6839,7 @@ function playTmdbEpisode(tvItem, season, episode, server) {
         playContext = { item: tvItem, type: 'tv', season: seNum, episode: epNum, resumeTime: initialOffset };
     }
     window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(tvItem) };
+    syncPlayerHeader(tvItem, isMovie ? 'movie' : 'tv', seNum, epNum);
     try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     startPlaybackTimeTracking(tvItem, initialOffset);
     try { recordWatchProgress(tvItem, { season: seNum, episode: epNum, type: isMovie ? 'movie' : 'tv', currentTime: initialOffset }); } catch {}
@@ -6924,6 +6940,7 @@ async function playEpisode(tvItem, episode, index) {
    
     playContext = { item: tvItem, type: 'tv', season: seNum, episode: epNum, resumeTime: initialOffset };
     window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(tvItem) };
+    syncPlayerHeader(tvItem, 'tv', seNum, epNum);
     try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
     startPlaybackTimeTracking(tvItem, initialOffset);
     try { recordWatchProgress(tvItem, { season: seNum, episode: epNum, type: 'tv', currentTime: initialOffset }); } catch {}
@@ -9294,6 +9311,9 @@ function resumeAnime(itemData, season = 1, episode = 1) {
         episode: targetEpisode,
         resumeTime: savedTime
     };
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(fullItem) };
+    syncPlayerHeader(fullItem, isMovie ? 'movie' : 'tv', targetSeason, targetEpisode);
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
 
     window._pendingResumeTime = savedTime;
 
@@ -9452,6 +9472,9 @@ function resumeMovie(itemData) {
         episode: 1,
         resumeTime: savedTime
     };
+    window.__milkboxCurrentPlay = { ...playContext, isAnime: isAnime(fullItem) };
+    syncPlayerHeader(fullItem, 'movie', 1, 1);
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
 
     window._pendingResumeTime = savedTime;
 
@@ -12568,6 +12591,7 @@ function enterAnimeTheater(item){
   if (right) right.classList.toggle('anime-movie-mode', isMovie);
   if (rightTitle) rightTitle.textContent = isMovie ? 'Servers' : 'Episodes';
   renderAnimeTheaterLeft(item);
+  syncPlayerHeader(item, isMovie ? 'movie' : 'tv', playContext?.season || 1, playContext?.episode || 1);
   loadAnimeTheaterDetails(item);
   renderAnimeTheaterBreadcrumb(item);
   syncAnimeControlsUI();
