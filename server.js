@@ -2039,6 +2039,217 @@ const server = http.createServer(async (req, res) => {
     if (await handleGoogleDriveLibrary(req, res, requestPath)) return;
     if (await linkletService.handleHttpRequest(req, res, requestPath)) return;
 
+    if (requestPath === '/api/discord-bridge.js' && req.method === 'GET') {
+        const clientId = String(process.env.DISCORD_CLIENT_ID || '').replace(/[^0-9]/g, '').slice(0, 22);
+        const bridgeScript = `#!/usr/bin/env node
+/**
+ * MILKBOX Automatic Discord Rich Presence Bridge (Zero Dependencies, No Sign-In)
+ * Keep running in the background while Discord Desktop is open.
+ * Whenever you open MILKBOX in your browser, your Discord profile updates automatically.
+ *
+ * Run with: node discord-bridge.js
+ */
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const net = require('net');
+const http = require('http');
+const crypto = require('crypto');
+
+const CLIENT_ID = process.env.DISCORD_CLIENT_ID || ${JSON.stringify(clientId || 'PASTE_DISCORD_APP_ID')};
+const PORT = Number(process.env.MILKBOX_RPC_PORT) || 6477;
+const DEFAULT_ICON = 'https://raw.githubusercontent.com/IordBeerus/MILKBOX/main/SiteIcon.png';
+
+if (!/^[0-9]{17,22}$/.test(CLIENT_ID)) {
+  console.error('[MILKBOX Discord] Missing DISCORD_CLIENT_ID.');
+  process.exit(1);
+}
+
+let ipcSocket = null;
+let discordReady = false;
+let latestPresence = null;
+let reconnectTimer = null;
+let idleClearTimer = null;
+
+function encodePacket(op, data) {
+  const json = Buffer.from(JSON.stringify(data), 'utf8');
+  const header = Buffer.alloc(8);
+  header.writeInt32LE(op, 0);
+  header.writeInt32LE(json.length, 4);
+  return Buffer.concat([header, json]);
+}
+
+function sendIpc(op, data) {
+  if (!ipcSocket || ipcSocket.destroyed) return false;
+  try {
+    ipcSocket.write(encodePacket(op, data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getIpcPaths() {
+  const out = [];
+  if (process.platform === 'win32') {
+    for (let i = 0; i < 10; i++) out.push('\\\\\\\\?\\\\pipe\\\\discord-ipc-' + i);
+    return out;
+  }
+  const bases = [process.env.XDG_RUNTIME_DIR, process.env.TMPDIR, process.env.TMP, process.env.TEMP, '/tmp'].filter(Boolean);
+  const subs = ['', 'app/com.discordapp.Discord', 'app/com.discordapp.DiscordCanary', 'app/com.discordapp.DiscordPTB', 'app/dev.vencord.Vesktop', 'snap.discord'];
+  for (const base of bases) {
+    for (const sub of subs) {
+      const dir = sub ? path.join(base, sub) : base;
+      for (let i = 0; i < 10; i++) {
+        const p = path.join(dir, 'discord-ipc-' + i);
+        if (!out.includes(p)) out.push(p);
+      }
+    }
+  }
+  return out;
+}
+
+function toActivity(p) {
+  if (!p || p.active === false) return null;
+  const activity = {
+    type: [0, 2, 3].includes(Number(p.type)) ? Number(p.type) : 0,
+    details: String(p.details || 'Browsing').slice(0, 128),
+    state: String(p.state || 'On the home page').slice(0, 128),
+    assets: {
+      large_image: String(p.largeImage || DEFAULT_ICON).slice(0, 256),
+      large_text: String(p.largeImageText || 'MILKBOX').slice(0, 128)
+    },
+    instance: false
+  };
+  if (p.smallImage) {
+    activity.assets.small_image = String(p.smallImage).slice(0, 256);
+    if (p.smallImageText) activity.assets.small_text = String(p.smallImageText).slice(0, 128);
+  }
+  if (p.startTimestamp && Number.isFinite(Number(p.startTimestamp))) {
+    activity.timestamps = { start: Math.floor(Number(p.startTimestamp) / 1000) };
+  }
+  if (Array.isArray(p.buttons) && p.buttons.length) {
+    activity.buttons = p.buttons.slice(0, 2)
+      .filter((b) => b && b.label && /^https:\\/\\//i.test(String(b.url || '')))
+      .map((b) => ({ label: String(b.label).slice(0, 32), url: String(b.url).slice(0, 256) }));
+  }
+  return activity;
+}
+
+function applyPresence(presence) {
+  latestPresence = presence;
+  if (idleClearTimer) clearTimeout(idleClearTimer);
+  if (presence && presence.active !== false) {
+    idleClearTimer = setTimeout(() => applyPresence({ active: false }), 45000);
+  }
+  if (!discordReady) return;
+  const activity = toActivity(presence);
+  sendIpc(1, { cmd: 'SET_ACTIVITY', args: { pid: process.pid, activity }, nonce: crypto.randomUUID() });
+  if (activity) {
+    console.log('[MILKBOX Discord] ->', activity.details, '|', activity.state);
+  } else {
+    console.log('[MILKBOX Discord] Cleared activity');
+  }
+}
+
+function connectDiscord(index = 0) {
+  const paths = getIpcPaths();
+  if (index >= paths.length) {
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => connectDiscord(0), 5000);
+    return;
+  }
+  const sockPath = paths[index];
+  if (process.platform !== 'win32' && !fs.existsSync(sockPath)) {
+    return connectDiscord(index + 1);
+  }
+  const sock = net.createConnection(sockPath);
+  let rx = Buffer.alloc(0);
+  let settled = false;
+
+  sock.once('connect', () => {
+    settled = true;
+    ipcSocket = sock;
+    sendIpc(0, { v: 1, client_id: CLIENT_ID });
+  });
+
+  sock.on('data', (chunk) => {
+    rx = Buffer.concat([rx, chunk]);
+    while (rx.length >= 8) {
+      const op = rx.readInt32LE(0);
+      const len = rx.readInt32LE(4);
+      if (len < 0 || len > 1024 * 1024) { sock.destroy(); return; }
+      if (rx.length < 8 + len) break;
+      const body = rx.subarray(8, 8 + len).toString('utf8');
+      rx = rx.subarray(8 + len);
+      try {
+        const msg = JSON.parse(body);
+        if (op === 3) sendIpc(4, msg);
+        if (op === 1 && msg.cmd === 'DISPATCH' && msg.evt === 'READY') {
+          discordReady = true;
+          const uname = msg.data && msg.data.user && msg.data.user.username;
+          console.log('[MILKBOX Discord] Connected to Discord Desktop' + (uname ? ' as @' + uname : ''));
+          if (latestPresence) applyPresence(latestPresence);
+        }
+      } catch {}
+    }
+  });
+
+  sock.on('error', () => { if (!settled) connectDiscord(index + 1); });
+  sock.on('close', () => {
+    if (settled) {
+      discordReady = false;
+      ipcSocket = null;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => connectDiscord(0), 5000);
+    }
+  });
+}
+
+const server = http.createServer((req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+  if (req.url === '/presence' && req.method === 'POST') {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 32768) req.destroy(); });
+    req.on('end', () => {
+      try {
+        applyPresence(JSON.parse(body || '{}'));
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, discordReady }));
+      } catch {
+        res.writeHead(400);
+        res.end('Bad Request');
+      }
+    });
+    return;
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ ok: true, discordReady }));
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log('[MILKBOX Discord] Running silently on http://127.0.0.1:' + PORT + ' — open MILKBOX to show on Discord!');
+});
+
+process.on('SIGINT', () => { applyPresence({ active: false }); setTimeout(() => process.exit(0), 200); });
+process.on('SIGTERM', () => { applyPresence({ active: false }); setTimeout(() => process.exit(0), 200); });
+
+connectDiscord(0);
+`;
+        res.writeHead(200, {
+            'Content-Type': 'application/javascript; charset=utf-8',
+            'Content-Disposition': 'attachment; filename="milkbox-discord-bridge.js"',
+            'Cache-Control': 'no-store'
+        });
+        res.end(bridgeScript);
+        return;
+    }
+
     if (requestPath === '/api/party/room') {
         const code = (query.get('code') || '').trim().toUpperCase();
         if (!code) {
