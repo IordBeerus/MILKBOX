@@ -8949,6 +8949,15 @@ let _playbackStartOffset = 0;
 let _playbackWatchInterval = null;
 let _lastTimeUpdateCommit = 0;
 
+function syncPlaybackClockGlobal(currentTime, duration, paused = false) {
+    window.__milkboxPlaybackClock = {
+        currentTime: Math.max(0, Number(currentTime) || 0),
+        duration: Math.max(0, Number(duration) || 0),
+        paused: Boolean(paused),
+        updatedAt: Date.now()
+    };
+}
+
 function startPlaybackTimeTracking(item, initialOffset = 0) {
     if (!item) return;
     _liveTrackedTime = Math.max(0, Math.floor(initialOffset || 0));
@@ -8956,18 +8965,26 @@ function startPlaybackTimeTracking(item, initialOffset = 0) {
     _playbackStartOffset = _liveTrackedTime;
     _playbackWatchStart = Date.now();
     _lastTimeUpdateCommit = Date.now();
+    syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false);
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
 
     if (_playbackWatchInterval) clearInterval(_playbackWatchInterval);
     _playbackWatchInterval = setInterval(() => {
         if (!document.body.classList.contains('player-active') || document.hidden) return;
         const pf = document.getElementById('playerFrame');
         const vid = pf ? pf.querySelector('video') : null;
-        if (vid && !isNaN(vid.currentTime) && !vid.paused) {
-            _liveTrackedTime = Math.max(0, Math.floor(vid.currentTime));
-            _liveTrackedDuration = Math.max(0, Math.floor(vid.duration || 0));
+        if (vid && !isNaN(vid.currentTime)) {
+            if (!vid.paused) {
+                _liveTrackedTime = Math.max(0, Math.floor(vid.currentTime));
+                _liveTrackedDuration = Math.max(0, Math.floor(vid.duration || 0));
+                _playbackStartOffset = _liveTrackedTime;
+                _playbackWatchStart = Date.now();
+            }
+            syncPlaybackClockGlobal(vid.currentTime, vid.duration || 0, vid.paused);
         } else {
             const elapsed = Math.floor((Date.now() - _playbackWatchStart) / 1000);
             _liveTrackedTime = _playbackStartOffset + elapsed;
+            syncPlaybackClockGlobal(_liveTrackedTime, _liveTrackedDuration, false);
         }
 
         if (playContext && playContext.item && _liveTrackedTime > 2) {
@@ -8983,6 +9000,7 @@ function stopPlaybackTimeTracking() {
         _playbackWatchInterval = null;
     }
     _playbackWatchStart = 0;
+    window.__milkboxPlaybackClock = null;
 }
 
 function flushPlaybackTimestamp() {
@@ -9086,10 +9104,14 @@ function commitTimestampProgress(item, currentTime, duration, force = false) {
 
 window.onMilkboxVideoTimeUpdate = (currentTime, duration, force = false) => {
     if (!playContext || !playContext.item) return;
+    const pf = document.getElementById('playerFrame');
+    const vid = pf ? pf.querySelector('video') : null;
+    const isPaused = Boolean(vid && vid.paused);
     _liveTrackedTime = Math.max(0, Math.floor(currentTime || 0));
     _liveTrackedDuration = Math.max(0, Math.floor(duration || 0));
     _playbackStartOffset = _liveTrackedTime;
     _playbackWatchStart = Date.now();
+    syncPlaybackClockGlobal(currentTime || 0, duration || 0, isPaused);
     const now = Date.now();
     if (force || !_lastTimeUpdateCommit || now - _lastTimeUpdateCommit >= 2000) {
         _lastTimeUpdateCommit = now;
@@ -9114,10 +9136,17 @@ window.addEventListener('message', (e) => {
         }
         if (!msg || typeof msg !== 'object') return;
 
+        const evtName = String(msg.event || (msg.data && msg.data.event) || '').toLowerCase();
+        const isPauseEvent = evtName === 'pause' || msg.paused === true || (msg.data && msg.data.paused === true);
+        const isPlayEvent = evtName === 'play' || evtName === 'playing' || msg.paused === false || (msg.data && msg.data.paused === false);
+
         const checkTime = (val) => (typeof val === 'number' && !isNaN(val) && val >= 0) ? val : null;
         let cur = checkTime(msg.currentTime) ?? checkTime(msg.time) ?? checkTime(msg.seconds) ?? checkTime(msg.position) ?? checkTime(msg.value);
         if (cur == null && msg.data && typeof msg.data === 'object') {
             cur = checkTime(msg.data.currentTime) ?? checkTime(msg.data.time) ?? checkTime(msg.data.position) ?? checkTime(msg.data.value) ?? checkTime(msg.data.seconds);
+            if (cur == null && msg.data.progress && typeof msg.data.progress === 'object') {
+                cur = checkTime(msg.data.progress.watched);
+            }
         }
         if (cur == null && msg.detail && typeof msg.detail === 'object') {
             cur = checkTime(msg.detail.currentTime) ?? checkTime(msg.detail.time) ?? checkTime(msg.detail.position);
@@ -9126,6 +9155,9 @@ window.addEventListener('message', (e) => {
         let dur = checkTime(msg.duration) ?? checkTime(msg.totalTime) ?? checkTime(msg.length);
         if (dur == null && msg.data && typeof msg.data === 'object') {
             dur = checkTime(msg.data.duration) ?? checkTime(msg.data.totalTime);
+            if (dur == null && msg.data.progress && typeof msg.data.progress === 'object') {
+                dur = checkTime(msg.data.progress.duration);
+            }
         }
 
         if (cur != null && !isNaN(cur) && cur >= 0) {
@@ -9133,7 +9165,18 @@ window.addEventListener('message', (e) => {
             if (dur != null && !isNaN(dur) && dur > 0) _liveTrackedDuration = Math.floor(dur);
             _playbackStartOffset = _liveTrackedTime;
             _playbackWatchStart = Date.now();
+            const prevPaused = Boolean(window.__milkboxPlaybackClock && window.__milkboxPlaybackClock.paused);
+            const nextPaused = isPauseEvent ? true : (isPlayEvent ? false : prevPaused);
+            syncPlaybackClockGlobal(cur, _liveTrackedDuration, nextPaused);
             commitTimestampProgress(playContext.item, _liveTrackedTime, _liveTrackedDuration);
+        } else if (isPauseEvent || isPlayEvent) {
+            const elapsed = _playbackWatchStart > 0 ? Math.floor((Date.now() - _playbackWatchStart) / 1000) : 0;
+            const curEst = Math.max(_liveTrackedTime, _playbackStartOffset + (isPauseEvent ? elapsed : 0));
+            _liveTrackedTime = curEst;
+            _playbackStartOffset = curEst;
+            _playbackWatchStart = Date.now();
+            syncPlaybackClockGlobal(curEst, _liveTrackedDuration, isPauseEvent);
+            try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
         }
     } catch {}
 });
@@ -9172,6 +9215,8 @@ function restartPlaybackFromStart() {
     _liveTrackedTime = 0;
     _playbackStartOffset = 0;
     _playbackWatchStart = Date.now();
+    syncPlaybackClockGlobal(0, _liveTrackedDuration, false);
+    try { window.dispatchEvent(new Event('milkbox:media-change')); } catch {}
 
     const pf = document.getElementById('playerFrame');
     const vid = pf ? pf.querySelector('video') : null;

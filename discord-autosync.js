@@ -358,11 +358,90 @@
         }
     }
 
+    function formatTimeShort(totalSec) {
+        const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+        const hrs = Math.floor(s / 3600);
+        const mins = Math.floor((s % 3600) / 60);
+        const secs = s % 60;
+        const pad = (n) => String(n).padStart(2, '0');
+        return hrs > 0 ? `${hrs}:${pad(mins)}:${pad(secs)}` : `${pad(mins)}:${pad(secs)}`;
+    }
+
+    function getLiveMediaPlayback() {
+        // 1. Direct <video> inside playerFrame (Milkbox HLS / direct streams)
+        const pf = document.getElementById('playerFrame');
+        const vid = pf ? pf.querySelector('video') : null;
+        if (vid && Number.isFinite(vid.currentTime) && vid.currentTime >= 0) {
+            return {
+                currentTime: vid.currentTime,
+                duration: Number.isFinite(vid.duration) ? vid.duration : 0,
+                paused: Boolean(vid.paused)
+            };
+        }
+
+        // 2. App playback clock (tracks resume offset, embed postMessages, and elapsed watch time)
+        const clock = window.__milkboxPlaybackClock;
+        if (clock && typeof clock === 'object' && Number.isFinite(clock.currentTime)) {
+            const extra = clock.paused ? 0 : Math.max(0, (Date.now() - (clock.updatedAt || Date.now())) / 1000);
+            return {
+                currentTime: clock.currentTime + extra,
+                duration: Number.isFinite(clock.duration) ? clock.duration : 0,
+                paused: Boolean(clock.paused)
+            };
+        }
+
+        return null;
+    }
+
     function sync(force = false) {
         const act = detectActivity();
+        const now = Date.now();
+        let isPaused = false;
+        let resolvedState = act.state;
+
+        const isWatchingVideo = act.contextKey.startsWith('watch:');
+        const isListeningMusic = act.contextKey.startsWith('music:');
+
         if (act.contextKey !== lastContextKey) {
-            activityStartedAt = act.contextKey === 'browsing' ? getInitialBrowsingStart() : Date.now();
+            if (act.contextKey === 'browsing') {
+                activityStartedAt = getInitialBrowsingStart();
+            } else if (isWatchingVideo) {
+                const mediaClock = getLiveMediaPlayback();
+                const resumeSec = mediaClock ? mediaClock.currentTime : Number((window.__milkboxCurrentPlay && window.__milkboxCurrentPlay.resumeTime) || 0);
+                activityStartedAt = now - Math.floor(Math.max(0, resumeSec) * 1000);
+            } else if (isListeningMusic) {
+                const audioEl = window.musifyPlayer && window.musifyPlayer.audio;
+                const cur = audioEl && Number.isFinite(audioEl.currentTime) ? audioEl.currentTime : 0;
+                activityStartedAt = now - Math.floor(Math.max(0, cur) * 1000);
+            } else {
+                activityStartedAt = now;
+            }
             lastContextKey = act.contextKey;
+        } else if (isWatchingVideo) {
+            const mediaClock = getLiveMediaPlayback();
+            if (mediaClock) {
+                isPaused = Boolean(mediaClock.paused);
+                if (!isPaused) {
+                    const targetStart = now - Math.floor(Math.max(0, mediaClock.currentTime) * 1000);
+                    // Only re-anchor Discord's clock on real seeks/resumes (> 3s drift) so the timer never stutters
+                    if (Math.abs(targetStart - activityStartedAt) > 3500) {
+                        activityStartedAt = targetStart;
+                    }
+                } else if (mediaClock.currentTime > 1) {
+                    resolvedState = `Paused · ${formatTimeShort(mediaClock.currentTime)}`;
+                }
+            }
+        } else if (isListeningMusic) {
+            const audioEl = window.musifyPlayer && window.musifyPlayer.audio;
+            if (audioEl && Number.isFinite(audioEl.currentTime)) {
+                isPaused = Boolean(audioEl.paused);
+                if (!isPaused) {
+                    const targetStart = now - Math.floor(Math.max(0, audioEl.currentTime) * 1000);
+                    if (Math.abs(targetStart - activityStartedAt) > 3500) {
+                        activityStartedAt = targetStart;
+                    }
+                }
+            }
         }
 
         const origin = window.location.origin;
@@ -374,12 +453,12 @@
             active: true,
             type: act.type,
             details: act.details,
-            state: act.state,
+            state: resolvedState,
             largeImage: act.largeImage,
             largeImageText: act.largeImageText,
             smallImage: act.smallImage,
             smallImageText: act.smallImageText,
-            startTimestamp: activityStartedAt,
+            startTimestamp: isPaused ? null : activityStartedAt,
             buttons
         };
 
@@ -387,13 +466,13 @@
             window.__MILKBOX_DISCORD_PRESENCE__ = {
                 ...payload,
                 appName: 'MILKBOX',
-                updatedAt: Date.now()
+                updatedAt: now
             };
             window.dispatchEvent(new CustomEvent('milkbox:presence', { detail: window.__MILKBOX_DISCORD_PRESENCE__ }));
         } catch {}
 
-        const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.smallImage, payload.startTimestamp]);
-        const now = Date.now();
+        const startBucket = payload.startTimestamp ? Math.round(payload.startTimestamp / 1000) : 'paused';
+        const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.smallImage, startBucket]);
         if (!force && sig === lastSignature && now - lastPushAt < 15000) return;
 
         lastSignature = sig;
