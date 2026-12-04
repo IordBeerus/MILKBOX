@@ -24,23 +24,62 @@
     };
 
     let lastContextKey = '';
+    let serverClockOffsetMs = 0;
     let activityStartedAt = getInitialBrowsingStart();
     let lastSignature = '';
     let lastPushAt = 0;
+    let lastStateChangePushAt = 0;
     let retryAfter = 0;
+    let cooldownConfirmTimer = null;
+
+    function getSyncedNow() {
+        return Date.now() + serverClockOffsetMs;
+    }
+
+    async function calibrateServerClock() {
+        try {
+            let bestRtt = Infinity;
+            let bestOffset = null;
+            for (let i = 0; i < 2; i++) {
+                const t0 = Date.now();
+                const res = await fetch('/api/time', { cache: 'no-store' });
+                const t1 = Date.now();
+                if (!res.ok) continue;
+                const data = await res.json();
+                if (data && Number.isFinite(Number(data.now))) {
+                    const rtt = Math.max(0, t1 - t0);
+                    const offset = (Number(data.now) + Math.round(rtt / 2)) - t1;
+                    if (rtt < bestRtt) {
+                        bestRtt = rtt;
+                        bestOffset = offset;
+                    }
+                }
+            }
+            if (bestOffset !== null && Math.abs(bestOffset) < 24 * 60 * 60 * 1000) {
+                const prevOffset = serverClockOffsetMs;
+                serverClockOffsetMs = bestOffset;
+                if (Math.abs(bestOffset - prevOffset) >= 1000) {
+                    if (lastContextKey === 'browsing') {
+                        activityStartedAt = getInitialBrowsingStart();
+                    }
+                    sync(false);
+                }
+            }
+        } catch {}
+    }
 
     function getInitialBrowsingStart() {
+        const now = getSyncedNow();
         try {
             const raw = sessionStorage.getItem(SESSION_START_KEY);
             const parsed = Number(raw);
-            if (Number.isFinite(parsed) && parsed > 1700000000000 && parsed <= Date.now()) {
+            if (Number.isFinite(parsed) && parsed > 1700000000000 && parsed <= now) {
                 return parsed;
             }
-            const now = Date.now();
             sessionStorage.setItem(SESSION_START_KEY, String(now));
             return now;
         } catch {
-            return Date.now();
+            return now;
         }
     }
 
@@ -415,7 +454,8 @@
 
     function sync(force = false) {
         const act = detectActivity();
-        const now = Date.now();
+        const localNow = Date.now();
+        const now = getSyncedNow();
         let isPaused = false;
         let resolvedState = act.state;
 
@@ -449,8 +489,8 @@
                 isPaused = Boolean(mediaClock.paused);
                 if (!isPaused) {
                     const targetStart = Math.min(now, now - Math.floor(Math.max(0, mediaClock.currentTime) * 1000));
-                    // Re-anchor Discord's elapsed timer whenever playback jumps or drifts > 1.8s (seek, resume, buffer)
-                    if (Math.abs(targetStart - activityStartedAt) > 1800) {
+                    // Re-anchor Discord's elapsed timer whenever playback jumps or drifts > 1.2s (seek, resume, buffer, clock calibration)
+                    if (Math.abs(targetStart - activityStartedAt) > 1200) {
                         activityStartedAt = targetStart;
                     }
                 } else {
@@ -463,7 +503,7 @@
                 isPaused = Boolean(audioEl.paused);
                 if (!isPaused) {
                     const targetStart = Math.min(now, now - Math.floor(Math.max(0, audioEl.currentTime) * 1000));
-                    if (Math.abs(targetStart - activityStartedAt) > 1800) {
+                    if (Math.abs(targetStart - activityStartedAt) > 1200) {
                         activityStartedAt = targetStart;
                     }
                 }
@@ -492,19 +532,36 @@
             window.__MILKBOX_DISCORD_PRESENCE__ = {
                 ...payload,
                 appName: 'MILKBOX',
-                updatedAt: now
+                clockOffsetMs: serverClockOffsetMs,
+                updatedAt: localNow
             };
             window.dispatchEvent(new CustomEvent('milkbox:presence', { detail: window.__MILKBOX_DISCORD_PRESENCE__ }));
         } catch {}
 
         const startBucket = payload.startTimestamp ? Math.floor(payload.startTimestamp / 1000) : 'paused';
         const sig = JSON.stringify([payload.details, payload.state, payload.largeImage, payload.smallImage, startBucket]);
-        const heartbeatDue = (now - lastPushAt) >= 12000;
-        if (sig === lastSignature && !heartbeatDue && !(force && lastPushAt === 0)) return;
+        const changed = sig !== lastSignature;
+        // 30s keepalive stays safely under the bridge's 45s idle timeout without colliding with Discord's 15s SET_ACTIVITY rate limit
+        const heartbeatDue = (localNow - lastPushAt) >= 30000;
+        if (!changed && !heartbeatDue && !(force && lastPushAt === 0)) return;
 
-        if (now < retryAfter) return;
+        if (localNow < retryAfter) return;
+        const prevPushAt = lastPushAt;
         lastSignature = sig;
-        lastPushAt = now;
+        lastPushAt = localNow;
+        if (changed) {
+            lastStateChangePushAt = localNow;
+            // If this change occurred within Discord's 15s SET_ACTIVITY cooldown window, schedule one confirmation push right after cooldown
+            if (prevPushAt > 0 && (localNow - prevPushAt) < 15500) {
+                if (cooldownConfirmTimer) clearTimeout(cooldownConfirmTimer);
+                const delay = Math.max(1500, 15800 - (localNow - prevPushAt));
+                cooldownConfirmTimer = setTimeout(() => {
+                    cooldownConfirmTimer = null;
+                    lastPushAt = 0;
+                    sync(true);
+                }, delay);
+            }
+        }
         pushToDiscordBridge(payload).then((ok) => {
             if (!ok) {
                 lastSignature = '';
@@ -513,7 +570,8 @@
     }
 
     function start() {
-        sync(true);
+        calibrateServerClock().finally(() => sync(true));
+        setInterval(calibrateServerClock, 10 * 60 * 1000);
         setInterval(() => sync(false), 1200);
         window.addEventListener('milkbox:media-change', () => {
             setTimeout(() => sync(false), 80);

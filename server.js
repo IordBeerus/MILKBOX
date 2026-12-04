@@ -2046,6 +2046,15 @@ const server = http.createServer(async (req, res) => {
     if (await handleGoogleDriveLibrary(req, res, requestPath)) return;
     if (await linkletService.handleHttpRequest(req, res, requestPath)) return;
 
+    if (requestPath === '/api/time' && req.method === 'GET') {
+        res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store, no-cache, must-revalidate'
+        });
+        res.end(JSON.stringify({ now: Date.now() }));
+        return;
+    }
+
     if (requestPath === '/api/discord-bridge.js' && req.method === 'GET') {
         const clientId = String(process.env.DISCORD_CLIENT_ID || '').replace(/[^0-9]/g, '').slice(0, 22);
         const bridgeScript = `#!/usr/bin/env node
